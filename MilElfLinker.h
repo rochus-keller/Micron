@@ -20,13 +20,14 @@
 * http://www.gnu.org/copyleft/gpl.html.
 */
 
-#include <QString>
-#include <QList>
 #include <QByteArray>
 #include <QHash>
+#include <QList>
 #include <QSet>
+#include <QString>
 #include <QVector>
 #include "MilElfReader.h"
+#include "MilLinkLayout.h"
 
 namespace Mil
 {
@@ -36,19 +37,7 @@ namespace Mil
         ElfLinker();
         ~ElfLinker();
 
-        // Configure the base virtual load address (e.g., 0x08048000 for Linux, 0x8000 for Raspi bare-metal)
-        void setBaseAddress(quint32 addr) { d_baseAddress = addr; }
-
-        // Configure ESP32 Harvard Architecture memory map (opt-in)
-        // dromAddr: Flash base for .rodata (e.g. 0x40000000)
-        // iromAddr: Flash base for .text   (e.g. 0x40010000)
-        // sramAddr: SRAM base for .data/.bss (e.g. 0x4FF20000)
-        void setEsp32MemoryMap(quint32 dromAddr, quint32 iromAddr, quint32 sramAddr) {
-            d_dromAddress = dromAddr;
-            d_iromAddress = iromAddr;
-            d_dataAddress = sramAddr;
-            d_isEsp32 = true;
-        }
+        bool setLayoutSpec(const QByteArray& spec);
 
         bool addFile(const QString& filename);
         bool addArchive(const QString& filename);
@@ -60,70 +49,124 @@ namespace Mil
         struct InputFile {
             ElfReader* reader;
             QString filename;
-            QVector<int> secBucket;    // 0=text, 1=rodata, 2=data, 3=bss, 4+=debug sections, -1=ignore
-            QVector<quint32> secOffset; 
-            QVector<quint32> symAddr;
-            QHash<int, quint32> commonBssOffset; // sym index -> BSS offset for SHN_COMMON symbols
+            QVector<int> secBucket;
+            QVector<int> secDebug;
+            QVector<int> secDiscarded;
+            QVector<quint64> secOffset;
+            QVector<quint64> symAddr;
+            QHash<int, quint64> commonBssOffset;
         };
 
         struct Archive {
             QString filename;
             QByteArray data;
-            QHash<QByteArray, QList<quint32>> symbolOffsets; // symbol -> list of member offsets
+            QHash<QByteArray, QList<quint32> > symbolOffsets; // symbol -> list of member offsets
             QSet<quint32> extractedMembers; // already-extracted member offsets
         };
 
         struct DebugSection {
             QByteArray name;
             QByteArray data;
+            quint32 type;
+            quint64 align;
+        };
+
+        struct InputRef {
+            int file;
+            int section;
+        };
+
+        struct OutputSection {
+            QByteArray name;
+            QByteArray data;
+            QList<InputRef> inputs;
+            quint32 type;
+            quint32 flags;
+            quint64 align;
+            quint64 size;
+            quint64 address;
+            quint64 loadAddress;
+            quint64 fileOffset;
+            quint64 memorySize;
+            int region;
+            int loadRegion;
+            int classId;
+            bool hasLoad;
+            bool hasAddress;
+            bool layoutStack;
+            bool layoutHeap;
+            bool synthetic;
+        };
+
+        struct RegionState {
+            QByteArray name;
+            quint64 base;
+            quint64 size;
+            quint64 align;
+            quint64 cursor;
+            quint64 loadCursor;
+            quint32 rights;
+            int follows;
+            bool resolving;
+            bool resolved;
         };
 
         QList<InputFile*> d_files;
         QList<Archive*> d_archives;
-        QHash<QByteArray, quint32> d_globalSymbols;
+        QList<OutputSection*> d_sections;
+        QList<RegionState> d_regions;
+        QHash<QByteArray, quint64> d_globalSymbols;
+        QHash<QByteArray, quint64> d_layoutSymbols;
         QString d_error;
         ElfReader::Architecture d_arch;
         quint32 d_baseAddress;
-
-        // ESP32 Harvard architecture fields (only used when d_isEsp32 == true)
-        quint32 d_dromAddress = 0;
-        quint32 d_iromAddress = 0;
-        quint32 d_dataAddress = 0;
-        bool d_isEsp32 = false;
-
-        // Computed segment virtual addresses (set during link())
-        quint32 d_textAddr = 0;
-        quint32 d_rodataAddr = 0;
-        quint32 d_dataAddr = 0;
-        quint32 d_bssAddr = 0;
-
-        // Combined standard sections
-        QByteArray d_text;
-        QByteArray d_rodata;
-        QByteArray d_data;
-        quint32 d_bssSize;
-
-        // Global Offset Table for PIC code
+        bool d_layoutSet;
+        LinkLayout d_layout;
         QByteArray d_got;
-        QHash<QByteArray, quint32> d_gotEntries; // symName -> offset in d_got
-        quint32 d_gotAddr; // virtual address of GOT
-
+        QHash<QByteArray, quint64> d_gotEntries;
+        quint64 d_gotAddr;
+        quint64 d_gotOffset;
+        int d_gotSection;
+        int d_bssSection;
+        int d_descriptorSection;
         QSet<quint32> d_movtPatched;
 
-        // Combined DWARF/Debug sections
         QVector<DebugSection> d_debugSecs;
         QHash<QByteArray, int> d_debugMap;
 
+        void clearLinkState();
+        int addOutputSection(const QByteArray& name, quint32 type, quint32 flags);
+        int findOutputSection(const QByteArray& name, int region = -2) const;
+        bool appendInputSection(InputFile* file, int sec, int output, quint64 align);
+        bool prepareLayoutSections(const QString& outPath);
+        bool linkLayout(const QString& outPath);
+        bool scanGot();
+        bool placeLayoutSections();
+        bool resolveSymbols();
+        bool defineLayoutSymbols();
+        bool allocateCommonSymbols();
+        bool defineSymbol(const QByteArray& name, quint64 value, bool layoutSymbol = false);
+        bool applyRelocations();
+        quint64 sectionAddress(int section) const;
+        QByteArray* sectionData(int section);
+        bool resolveRegion(int index);
+        bool placeRegion(int index);
+        bool checkLayoutOverlaps();
+        bool writeExecutable(const QString& outPath);
+        bool extractArchiveSymbol(const QByteArray& name, bool* extractedNew);
+        static int classForSection(const QByteArray& name, quint32 flags, quint32 type,
+                                   ElfReader::Architecture arch);
+        static QByteArray outputNameForClass(int classId, const QByteArray& section,
+                                             ElfReader::Architecture arch);
         bool addFileFromData(const QByteArray& data, const QString& identifier);
         bool extractFromArchives();
         bool buildGot();
-        bool applyRelocations();
+        quint64 armExidxKey(const InputRef& ref) const;
+        void sortArmExidx();
         static QList<QByteArray> referencingFunctions(InputFile* file, const QByteArray& name);
         QByteArray generateEspAppDescriptor(const QString& outPath);
 
-        static inline quint32 alignTo(quint32 val, quint32 align) {
-            return (val + align - 1) & ~(align - 1);
-        }
+        static quint64 alignTo(quint64 val, quint64 align);
         static inline quint32 readBE32(const char* p) {
             return ((quint8)p[0] << 24) | ((quint8)p[1] << 16) | ((quint8)p[2] << 8) | (quint8)p[3];
         }
@@ -142,8 +185,9 @@ namespace Mil
 
         void emit32(QByteArray& out, quint32 val);
         void emit16(QByteArray& out, quint16 val);
-        void emitShdr(QByteArray& out, quint32 name, quint32 type, quint32 flags, quint32 addr, quint32 off,
-                      quint32 size, quint32 link, quint32 info, quint32 align, quint32 entsize);
+        void emitShdr(QByteArray& out, quint32 name, quint32 type, quint32 flags, quint32 addr,
+                      quint32 off, quint32 size, quint32 link, quint32 info, quint32 align,
+                      quint32 entsize);
     };
 
 } // namespace Mil

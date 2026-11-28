@@ -292,10 +292,50 @@ QStringList Backend::compileArm(Mil::AstModel& mdl, const QString& outPath, bool
     return objFiles;
 }
 
+static QByteArray esp32LayoutSpec()
+{
+    return QByteArray(
+        "// ESP-IDF memory map: https://github.com/espressif/esp-idf/blob/master/components/esp_system/ld/esp32p4/memory.ld.in\n"
+        "// The SRAM limit is conservative; the usable range depends on ESP-IDF configuration.\n"
+        "entry _start\n"
+        "memory IROM at 0x40010000 size 16M rx\n"
+        "memory DROM follows IROM align 64K size 16M r\n"
+        "memory SRAM_LO at 0x4FF00000 size 0x60000 rw\n"
+        "memory SRAM_HI at 0x4FF60000 size 0x60000 rwx\n"
+        "place section \".vectab\" in IROM\n"
+        "place section \".text.start\" in IROM\n"
+        "place text in IROM\n"
+        "place section \".rodata_desc\" in DROM\n"
+        "place rodata in DROM\n"
+        "place init in DROM\n"
+        "place bss in SRAM_LO\n"
+        "place data in SRAM_HI\n"
+        "discard unwind\n"
+        "stack 16K in SRAM_HI\n");
+}
+
+static QByteArray baseLayoutSpec(quint64 base)
+{
+    const quint64 half = (0x100000000ULL - base) / 2;
+    return QString::fromLatin1(
+        "memory CODE at 0x%1 size 0x%2 rx\n"
+          "memory DATA follows CODE align 4K size 0x%2 rw\n"
+          "place section \".multiboot\" in CODE\n"
+          "place text in CODE at 0x%3\n"
+          "place rodata in CODE\n"
+          "place init in CODE\n"
+          "place data in DATA\n"
+        "place bss in DATA\n"
+          "discard unwind\n")
+          .arg(QString::number(base, 16))
+          .arg(QString::number(half, 16))
+          .arg(QString::number(base + 0x20, 16)).toLatin1();
+}
+
 bool Backend::linkExecutable(const QStringList& objFiles, const QStringList& libDirs,
                            const QStringList& linkLibs, const QStringList& linkObjs,
                            const QString& exePath,
-                           bool esp32, qint64 baseAddress)
+                           bool esp32, qint64 baseAddress, const QString& layoutFile)
 {
     if( objFiles.isEmpty() )
     {
@@ -304,13 +344,30 @@ bool Backend::linkExecutable(const QStringList& objFiles, const QStringList& lib
     }
 
     Mil::ElfLinker linker;
-    if( baseAddress >= 0 )
-        linker.setBaseAddress((quint32)baseAddress); // e.g. bare metal, instead of the default OS load address
-    if( esp32 )
-        linker.setEsp32MemoryMap(0x40020000, 0x40010000, 0x4FF20000); // intentionally using 0x40020000 and not 0x40000000
-            // we simply move .rodata higher up in the cache window, out of the Mask ROM's shadow.
-            // 0x40020000 is safely inside the Flash Cache MMU window. The bootloader will correctly map it.
-            // It is far above the Internal ROM. When the CPU reads 0x40020194, it will fetch the actual 0x50118000 literal from the Flash.
+    if( !layoutFile.isEmpty() )
+    {
+        QFile f(layoutFile);
+        if( !f.open(QIODevice::ReadOnly) )
+        {
+            qCritical().noquote() << "link error: cannot open layout spec" << layoutFile;
+            return false;
+        }
+        if( !linker.setLayoutSpec(f.readAll()) )
+        {
+            qCritical().noquote() << "link error:" << linker.errorMessage();
+            return false;
+        }
+    }
+    else if( esp32 || baseAddress >= 0 )
+    {
+        const QByteArray spec = esp32 ? esp32LayoutSpec() :
+            baseLayoutSpec((quint64)baseAddress);
+        if( !linker.setLayoutSpec(spec) )
+        {
+            qCritical().noquote() << "link error:" << linker.errorMessage();
+            return false;
+        }
+    }
 
     // Add all compiler-generated object files
     for( int i = 0; i < objFiles.size(); i++ )

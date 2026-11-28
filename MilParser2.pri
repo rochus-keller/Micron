@@ -8,6 +8,7 @@ SOURCES += \
     $$PWD/MilBackend.cpp \
     $$PWD/MilDwarfEmitter.cpp \
     $$PWD/MilElfLinker.cpp \
+    $$PWD/MilLinkLayout.cpp \
     $$PWD/MilElfReader.cpp \
     $$PWD/MilElfWriter.cpp \
     $$PWD/MilRlCode.cpp \
@@ -46,6 +47,7 @@ HEADERS += \
     $$PWD/MilBackend.h \
     $$PWD/MilDwarfEmitter.h \
     $$PWD/MilElfLinker.h \
+    $$PWD/MilLinkLayout.h \
     $$PWD/MilElfReader.h \
     $$PWD/MilElfWriter.h \
     $$PWD/MilRlCode.h \

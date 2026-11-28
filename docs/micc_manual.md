@@ -66,6 +66,34 @@ A project (`.micpro`) lists its module files itself;
 `.o` is reserved for foreign objects, which carry no Micron interface.
 The `.mob` files of prebuilt modules found through `-I` are added to the link automatically.
 
+## Memory layout
+
+| option            | meaning |
+|-------------------|---------|
+| `--layout <path>` | an external linker layout spec |
+
+<path> isthe given linker layout specification file to be used instead of the built-in one.
+The specification file is checked; a wrong specification makes micc halt with an error.
+Without a layout, micc uses the hosted scheme, e.g. on Linux with base address `0x08048000`;
+in case of a `rv32-esp32` target, the following preconfigured layout is used:
+
+```
+memory IROM at 0x40010000 size 16M rx
+memory DROM follows IROM align 64K size 16M r
+memory SRAM_LO at 0x4FF00000 size 0x60000 rw
+memory SRAM_HI at 0x4FF60000 size 0x60000 rwx
+place section ".vectab" in IROM
+place section ".text.start" in IROM
+place text in IROM
+place section ".rodata_desc" in DROM
+place rodata in DROM
+place init in DROM
+place bss in SRAM_LO
+place data in SRAM_HI
+discard unwind
+stack 16K in SRAM_HI
+```
+
 ## Targets
 
 `--target rv32 | rv32-esp32 | armv7 | x86`
@@ -76,7 +104,7 @@ The `.mob` files of prebuilt modules found through `-I` are added to the link au
 | `--abi c`      | the convention close to the platform's: the RV ABI on rv32, AAPCS32 on armv7, cdecl returns on x86 |
 | `--no-float`   | the target has no floating point unit (rv32 only) |
 | `--no-hwdiv`   | the target has no divide instruction (rv32 and armv7) |
-| `--base <hex>` | the load address of the executable |
+| `--base <hex>` | the bare-metal RAM layout base address |
 
 `--abi c` is *close to* the platform ABI, not identical to it.
 An option which does not exist for the chosen target is a usage error.

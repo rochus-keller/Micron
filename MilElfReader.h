@@ -68,6 +68,9 @@ namespace Mil
 
         // Get a section's flags (SHF_ALLOC, SHF_WRITE, etc.)
         quint32 sectionFlags(int index) const;
+        quint32 sectionSize(int index) const;
+        quint32 sectionAlignment(int index) const;
+        quint32 sectionLink(int index) const;
 
         // Find a section by name. Returns the section index, or -1 if not found.
         int findSection(const QByteArray& name) const;

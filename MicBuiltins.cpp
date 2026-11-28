@@ -915,9 +915,9 @@ void Builtins::doGetenv(int nArgs, const RowCol& pos)
             parsed = number;
     }else if( type->kind == Type::BOOL )
     {
-        if( text.compare("TRUE",Qt::CaseInsensitive) == 0 || text == "1" )
+        if( text.toLower() == "true" || text == "1" )
             parsed = true;
-        else if( text.compare("FALSE",Qt::CaseInsensitive) == 0 || text == "0" )
+        else if( text.toLower() == "false" || text == "0" )
             parsed = false;
         else
             valid = false;

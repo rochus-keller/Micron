@@ -1,0 +1,400 @@
+// LeanDoc 2026-06-09
+
+// This file may be used under the terms of the GNU General Public
+// License (GPL) versions 2.0 or 3.0 as published by the Free Software
+// Foundation, see http://www.gnu.org/copyleft/gpl.html for more information
+
+= Micron Memory Layout Specification Language
+:toc:
+:numbered:
+:author: Rochus Keller 
+:email: me@rochus-keller.ch
+:revdate: 2026-11-22
+
+== Purpose and scope
+
+This specification language is used to define the memory layout of a bare-metal image,
+as built using the micc compiler. 
+An executable running under an operating system doesn't need such a definition.
+A bare-metal image must be placed into the memory of a particular processor and board;
+code goes into flash memory, variables into RAM, and the initial values of the variables into flash,
+from where the startup code copies them.
+
+This document specifies a lean specification language for exactly this purpose. 
+The design rules are:
+
+* A layout states where things go, not how to compute it;
+  common features are built-in conventions: which input sections form the code, the constants and the variables;
+  which symbols the startup code gets; how segments are formed; which checks are made.
+* There is no expression language and no location counter;
+  addresses and sizes are constants; everything else is computed by the linker.
+* Every input section with content must end up somewhere;
+  anything the linker cannot place is an error, never a silent default.
+* The same layout works for all targets of the linker.
+
+The specification language doesn't cover overlays, dynamic linking, thread-local storage, 
+section garbage collection, symbol versioning, COMDAT deduplication and RISC-V linker relaxation.
+
+== Concepts
+
+Memory region::
+  A named address range with access rights, e.g. the flash at `0x08000000` with 512 KB, readable and executable.
+
+Section class::
+  A built-in group of input sections with defined purpose, e.g. `text` for all code;
+  a class can produce more than one output section, e.g. `init` gives `.preinit_array`, `.init_array` and `.fini_array` (see <<classes>>).
+
+Custom section::
+  An output section which collects input sections with a given name, e.g. `.isr_vector`;
+  custom sections are matched before the classes, so they can take input sections out of a class.
+
+Placement::
+  A statement that puts a class or a custom section into a memory region;
+  the order of the placement statements corresponds to the order in memory.
+
+Run and load address::
+  A section runs at its assigned address in the region where it is placed; 
+  with `load`, its contents are stored in a second region (the startup code copies them).
+
+== The language
+
+=== Lexical rules
+
+* The specification is in ASCII; other bytes are only allowed in comments.
+* Comments run from `//` to the end of the line.
+* Names are letters, digits, `_`, `$`, `.` and `-`, not starting with a digit or `-`;
+  wherever a name is expected, a string is accepted too.
+* Numbers are decimal or hexadecimal (with `0x`), optionally followed by `K` (1024), `M` (1024 × 1024) or `G` (1024 × 1024 × 1024);
+  lower case suffixes are accepted as well.
+* Strings are in double quotes; as section patterns they denote input section names;
+  `*` in a string matches any sequence of characters; a backslash takes the next character literally.
+* Keywords are lower case; they are not reserved, so a region may be called `text`;
+  where a name can denote a region or a class, the region wins.
+
+=== Syntax
+
+[source]
+----
+layout     = { statement }
+statement  = entry | memory | place | discard | stack | heap | symbol
+entry      = 'entry' name
+memory     = 'memory' name origin 'size' number rights
+origin     = 'at' number | 'follows' name [ 'align' number ]
+rights     = ( 'r' | 'rx' | 'rw' | 'rwx' )
+place      = 'place' what 'in' name [ 'load' name ] [ 'align' number ] [ 'at' number ]
+discard    = 'discard' what
+what       = class | 'section' string { string }
+class      = 'text' | 'rodata' | 'init' | 'unwind' | 'data' | 'bss'
+stack      = 'stack' [ name ] number 'in' name
+heap       = 'heap' 'in' name
+symbol     = 'symbol' name '=' ( number | position )
+position   = ( 'start' | 'end' | 'load' ) name
+----
+
+The options of `place` may be given in any order.
+A layout must declare at least one region.
+
+=== Statements
+
+entry::
+  Names the entry symbol of the ELF file; it must be defined.
+  Without an `entry` statement the entry is `_start`, or, if that is undefined, the start of the first executable output section.
+
+memory::
+  Declares a region; with `at`, the region starts at a given fixed address;
+  with `follows`, it starts after the last byte used in the named region, rounded up to `align` (a power of two, default 1);
+  this is needed for chips such as the ESP32, where constants follow the code in the same flash address space at the next 64 KB boundary;
+  no region may end above 4 GB.
+  Used means occupied by run addresses, stacks and heap; a region with a stack is used up to its end;
+  load images stored in the region by `load` don't count, so a region must not follow a region used as `load` region.
+
+place::
+  Puts a class or a custom section into a region, after everything already placed there;
+  each class can be placed once; a second `place` statement for the same class is accepted and has no effect.
+
+  `load`:::
+    Names the region that stores the contents, which the startup code copies to the run address;
+    it is allowed for all classes and custom sections except `bss`;
+    typical uses are `data`, and code that must run from RAM, such as interrupt handlers or flash routines (`place section ".ramtext*" in SRAM load FLASH`);
+    the load image is stored in the `load` region after all sections that run there, in the order of the statements, with the alignment of the section.
+
+  `align`:::
+    Raises the alignment of the output section (a power of two); the default is the largest alignment of its input sections.
+
+  `at`:::
+    Gives an absolute address; it must lie in the region at or above the end of what is already placed there (otherwise this is reported as an overflow)
+    and must be a multiple of the section's alignment;
+    `at` is only usable for a statement that yields one output section, since the address applies to each output section of the statement.
+
+  Custom sections:::
+    A custom section collects all input sections matching a pattern into one output section, named after the pattern up to the first `\*`;
+    e.g. `".rodata_desc"` gives `.rodata_desc`, `".ramtext*"` gives `.ramtext`; a pattern must not start with `*`.
+    Several strings give several output sections; the output sections of a statement are in the order in which their first input section is met in the input files,
+    not in the order of the strings; the same holds for the output sections of `init`, `unwind` and `data`.
+    If the patterns of two `place` statements match an input section, the first statement takes it.
+
+discard::
+  Drops a class or custom section from the output, e.g. `discard unwind` for programs which never unwind;
+  every alloc input section must be either placed or discarded; anything else is an error.
+  For `discard` of a class, the class of an input section is decided by name and flags alone, before custom sections are matched;
+  so `discard text` also drops `.text.start`, even if a `place section ".text.start"` statement exists.
+
+stack::
+  Reserves a stack of the given size at the end of the region, i.e. at the highest free addresses;
+  the size is rounded up to a multiple of 16; the top of the first stack is the end of the region, which is not aligned by the linker;
+  several stacks are placed downwards in the order of the statements; a stack gets no predefined contents.
+  Each stack needs a distinct name; two unnamed stacks, or two stacks with the same name, give a symbol conflict.
+
+heap::
+  Reserves the rest of the region, between the last placed section and the lowest stack, as heap; at most one heap per layout.
+
+symbol::
+  Defines an additional absolute symbol, either as a constant or as the start, end or load address of a region, class, custom section, stack or heap;
+  it is only needed where a startup file expects names other than the built-in ones.
+  The target is named by the region name, the class name, the output section name including its dot (`".isr_vector"`, `.init_array`, `.got`), 
+  `stack` or the name of the stack, or `heap`; 
+  for a class, `start` and `end` span all output sections of the class, `load` is the load address of the first.
+
+== Built-in conventions
+
+[[classes]]
+=== Section classes
+
+[cols="1,3,2,2"]
+|===
+| Class | Input sections | Output sections | Notes
+
+| `text`
+| `.text*`, `.init`, `.fini`, `.gnu.linkonce.t.*`
+| `.text`
+| `.text.startup` first, so `main` stays near the start;
+  on ARM the rest is ordered `.text.unlikely`, `.text.exit`, `.text.hot`, `.text.sorted.*`, others
+
+| `rodata`
+| `.rodata*`, `.srodata*`, `.gnu.linkonce.r.*`
+| `.rodata`
+|
+
+| `init`
+| `.preinit_array*`, `.init_array*`, `.fini_array*`, `.ctors*`, `.dtors*`
+| `.preinit_array`, `.init_array`, `.fini_array`
+| C++ constructors; `.init_array.N` sorted by priority
+
+| `unwind`
+| `.eh_frame`, `.eh_frame_hdr`, `.gcc_except_table*`; on ARM also `.ARM.extab*`, `.ARM.exidx*`
+| `.eh_frame`, `.eh_frame_hdr`, `.gcc_except_table`; `.ARM.extab`, `.ARM.exidx`
+| Needed for C++ exceptions only; `.ARM.exidx` is sorted by the address of its code; entries of discarded or empty code are dropped
+
+| `data`
+| `.sdata*`, `.data*`, `.got*`, `.gnu.linkonce.d.*`
+| `.data`, `.got`
+| Small data first, for the RISC-V global pointer; `.data.rel.ro*` is part of `.data`
+
+| `bss`
+| `.sbss*`, `.bss*`, `COMMON`
+| `.bss`
+| Gets no file contents
+|===
+
+Input section names are matched by prefix, so `.text`, `.text.start` and `.textfoo` all belong to `text`.
+
+Input sections without the alloc flag (debug information, `.comment`, `.riscv.attributes`) are not placed;
+they are kept in the ELF file as non-alloc sections, except symbol, string and relocation tables and `.note.GNU-stack`;
+the output has no `.symtab`.
+
+An alloc input section whose name matches neither a custom section nor a class, goes by its flags:
+executable to `text`, writable without contents to `bss`, writable to `data`, everything else to `rodata`.
+A class with contents that has no `place` statement is an error;
+same for an input section that belongs to a custom section without a `place` statement.
+
+Section groups (`SHT_GROUP`, i.e. COMDAT) are ignored; their member sections are linked as ordinary sections.
+A GOT needed by x86 PIC code is generated as `.got` and placed with the first `place data` statement.
+
+=== Generated symbols
+
+The symbols are required so that a startup file can do its work without knowing the layout:
+set the stack pointer to `__stack_top`, copy `__data_size` bytes from `__data_load` to `__data_start`,
+clear `__bss_start` to `__bss_end`, and run the constructors from `__init_array_start` to `__init_array_end`.
+
+For every region `R`, the linker defines:
+
+[cols="1,3"]
+|===
+| Symbol | Value
+
+| `__R_start` | start of the region
+| `__R_end` | end of the used part, including stack and heap
+| `__R_load` | equal to `__R_start`
+| `__R_size` | size of the used part, not the declared size
+|===
+
+For every class `C` that has an output section, and for every custom section `X`, the linker defines:
+
+[cols="1,3"]
+|===
+| Symbol | Value
+
+| `__C_start`, `__C_end` | first and one past the last run address; for a class over all its output sections
+| `__C_load` | first load address; equal to `__C_start` without `load`
+| `__C_size` | `__C_end` minus `__C_start`
+|===
+
+For a custom section, `X` is the output section name without the leading dot and with the other dots replaced by `_`;
+so `.text.start` gives `__text_start_start`.
+A class without input sections gets no symbols; a startup file that uses `__bss_start` needs a `.bss` input section.
+
+For every stack, the linker defines:
+
+[cols="1,3"]
+|===
+| Symbol | Value
+
+| `__NAME_stack_bottom`, `__NAME_stack_top` | lowest and one past the highest address of `stack NAME`
+| `__stack_bottom`, `__stack_top` | the same for the unnamed stack
+|===
+
+For the heap, the linker defines:
+
+[cols="1,3"]
+|===
+| Symbol | Value
+
+| `__heap_start`, `__heap_end` | lowest and one past the highest address of the heap
+| `__heap_load` | equal to `__heap_start`
+| `__heap_size` | `__heap_end` minus `__heap_start`
+|===
+
+Without a `heap` statement, only `__heap_end` is defined, as the end of `.bss`.
+
+The `symbol` statement uses the same values: `start`, `end` and `load` of a region give `__R_start`, `__R_end` and `__R_load`.
+
+The class symbols already give the names most startup files expect (`__bss_start`, `__bss_end`, `__data_start`, `__data_end`).
+In addition, the linker defines `__preinit_array_start`/`_end`, `__init_array_start`/`_end` and `__fini_array_start`/`_end`,
+which are 0 if the output section is absent;
+`__exidx_start`/`_end`, `__EH_FRAME_BEGIN__` and `__sdata_start` (start of `.data`), which are undefined if the section is absent;
+and on RISC-V `__global_pointer$` (start of `.data` plus `0x800`; code is not relaxed against it).
+`_end` is not defined in layout mode; use `__heap_start` or `__bss_end`.
+
+=== ESP32 application descriptor
+
+If a custom section pattern matches `.rodata_desc` and no input object provides such a section, the linker generates it:
+the 256-byte ESP-IDF `esp_app_desc_t` with magic word `0xABCD5432`, version `1.0.0`,
+the base name of the output file as project name, the link time and date,
+`standalone` as IDF version, and in the `app_elf_sha256` field the SHA-256 of the finished ELF file (computed with that field zeroed).
+
+=== Segments
+
+The output sections are in the order of the `place` statements, then all stacks, then the heap.
+Consecutive output sections form one `PT_LOAD` segment as long as they are in the same region and have the same distance between load and run address;
+so `bss` after `data` with `load` starts a new segment, and alternating between regions gives more segments.
+A `bss` section, a stack and a heap only extend the memory size of the segment, not the file size.
+The physical address of a segment is its load address, so a section placed with `load` produces a segment whose virtual address is in RAM
+and whose physical address is in flash.
+The segment flags come from the region rights.
+
+=== Checks
+
+The linker reports an error 
+
+- if a layout declares no region,
+- if a region ends above 4 GB,
+- if a region overflows, 
+- if a fixed `at` address is already in use or misaligned,
+- if the used parts of two regions or two load images overlap, 
+- if `load` is used for `bss`, 
+- if `follows` forms a cycle,
+- if a statement names an unknown region, section or stack, 
+- if an alignment is not a power of two,
+- if a region is declared twice,
+- if a layout has more than one heap, 
+- if the entry symbol is undefined,
+- if a class or custom section with contents has no `place` or `discard` statement,
+- if a symbol from the layout clashes with a symbol from the input,
+- or if a relocation refers to a discarded section.
+
+Errors name the region and the section, overflows also the amount; syntax errors and the statement checks of the parser give the layout line;
+errors found while placing or resolving symbols give no line.
+
+Regions are checked for overlap on their used parts, not their declared sizes,
+because a `follows` region starts within the declared size of its predecessor.
+
+== Examples
+
+=== ESP32-P4 application
+
+The ESP-IDF bootloader loads the three segments with contents (IROM, DROM, SRAM_HI);
+`data` needs no `load` region because the bootloader copies it to its run address.
+
+[source]
+----
+memory IROM at 0x40010000 size 16M rx
+memory DROM follows IROM align 64K size 16M r
+memory SRAM_LO at 0x4FF00000 size 0x60000 rw
+memory SRAM_HI at 0x4FF60000 size 0x60000 rwx
+
+place section ".vectab" in IROM
+place section ".text.start" in IROM
+place text in IROM
+place section ".rodata_desc" in DROM
+place rodata in DROM
+place init in DROM
+place bss in SRAM_LO
+place data in SRAM_HI
+discard unwind
+stack 16K in SRAM_HI
+----
+
+=== STM32 Cortex-M (NUCLEO-F446RE)
+
+[source]
+----
+entry Reset_Handler
+memory FLASH at 0x08000000 size 512K rx
+memory RAM   at 0x20000000 size 128K rwx
+
+place section ".isr_vector" in FLASH
+place text in FLASH
+place rodata in FLASH
+place init in FLASH
+place unwind in FLASH
+place data in RAM load FLASH
+place bss in RAM
+stack 4K in RAM
+heap in RAM
+----
+
+=== Raspberry Pi 2 (Cortex-A7, one stack per processor mode)
+
+[source]
+----
+memory RAM at 0x8000 size 128M rwx
+
+place section ".vectors" in RAM
+place text in RAM
+place rodata in RAM
+place unwind in RAM
+place data in RAM
+place bss in RAM
+stack svc 4K in RAM
+stack irq 1K in RAM
+stack und 1K in RAM
+stack abt 1K in RAM
+----
+
+This gives `__svc_stack_top`, `__irq_stack_top` and so on.
+
+=== QEMU RISC-V virt
+
+[source]
+----
+memory RAM at 0x80000000 size 128M rwx
+
+place section ".text.start" in RAM
+place text in RAM
+place rodata in RAM
+place data in RAM
+place bss in RAM
+discard unwind
+stack 64K in RAM
+heap in RAM
+----

@@ -337,6 +337,27 @@ quint32 ElfReader::sectionFlags(int index) const
     return d_sections[index].flags;
 }
 
+quint32 ElfReader::sectionSize(int index) const
+{
+    if (index < 0 || index >= d_sections.size())
+        return 0;
+    return d_sections[index].size;
+}
+
+quint32 ElfReader::sectionAlignment(int index) const
+{
+    if (index < 0 || index >= d_sections.size())
+        return 1;
+    return d_sections[index].alignment;
+}
+
+quint32 ElfReader::sectionLink(int index) const
+{
+    if (index < 0 || index >= d_sections.size())
+        return 0;
+    return d_sections[index].link;
+}
+
 int ElfReader::findSection(const QByteArray& name) const
 {
     for (int i = 0; i < d_sections.size(); i++) {

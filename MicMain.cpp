@@ -128,11 +128,12 @@ struct BuildOpts
     Mode mode;
     bool dbg;
     bool dumpMil, dumpMll, dumpMrl;
-    bool cAbi; // --abi c instead of the stack-only default convention
-    bool esp32; // --target rv32-esp32
+    bool cAbi; 
+    bool esp32; 
     bool hasFloat, hasHwDiv;
     qint64 base;
-    QString target; // empty, rv32, armv7 or x86
+    QString target; 
+    QString layoutFile; 
     QString outDir;
     QString exeFile;
     QStringList libDirs;
@@ -315,7 +316,7 @@ static int emitAndRun(Mil::AstModel& model, const BuildOpts& opts, int all, int 
     }
 
     if( !Mil::Backend::linkExecutable(objFiles, opts.libDirs, opts.linkLibs, opts.linkObjs,
-                                      opts.exeFile, opts.esp32, opts.base) )
+                                      opts.exeFile, opts.esp32, opts.base, opts.layoutFile) )
         return LinkError;
 
     return Ok;
@@ -469,8 +470,10 @@ int main(int argc, char *argv[])
     cp.addOption(noFloat);
     QCommandLineOption noHwDiv("no-hwdiv", "the target has no divide instruction (rv32 and armv7 only)");
     cp.addOption(noHwDiv);
-    QCommandLineOption baseOpt("base", "the load address of the executable, hex (default 8048000)", "addr");
+    QCommandLineOption baseOpt("base", "the bare-metal RAM layout base address, hex (default 8048000)", "addr");
     cp.addOption(baseOpt);
+    QCommandLineOption layoutOpt("layout", "use the given linker layout specification file instead of the built-in one", "file");
+    cp.addOption(layoutOpt);
     QCommandLineOption noDefer("no-defer", "materialize each stack push immediately instead of keeping it in a register");
     cp.addOption(noDefer);
 
@@ -608,6 +611,8 @@ int main(int argc, char *argv[])
             return UsageError;
         }
     }
+    if( cp.isSet(layoutOpt) )
+        o.layoutFile = cp.value(layoutOpt);
 
     // dumps
     foreach( const QString& d, cp.values(dump) )

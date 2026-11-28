@@ -234,9 +234,9 @@ bool PpLexer::ppfactor()
 	else
         {
             const QByteArray value = d_config.value(t.d_val);
-            if( value.compare("TRUE", Qt::CaseInsensitive) == 0 || value == "1" )
+            if( value.toLower() == "true" || value == "1" )
                 return true;
-            if( value.compare("FALSE", Qt::CaseInsensitive) == 0 || value == "0" )
+            if( value.toLower() == "false" || value == "0" )
                 return false;
             error(t, QByteArray("configuration variable ") + t.d_val + " is not boolean");
             return false;

@@ -8,12 +8,10 @@ SOURCES=(
   "$SCRIPT_DIR/mic_init_musl.c"
   "$SCRIPT_DIR/../oakwood/Args+.c"
   "$SCRIPT_DIR/../oakwood/Files+.c"
-  "$SCRIPT_DIR/../oakwood/In+.c"
-  "$SCRIPT_DIR/../oakwood/Input+.c"
   "$SCRIPT_DIR/../oakwood/Math+.c"
   "$SCRIPT_DIR/../oakwood/MathL+.c"
   "$SCRIPT_DIR/../oakwood/Out+.c"
-  "$SCRIPT_DIR/../oakwood/Strings+.c"
+  "$SCRIPT_DIR/../oakwood/Time+.c"
 )
 
 MUSL_ROOT="/home/me/Entwicklung/Libraries/musl_i386"
