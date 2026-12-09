@@ -1,0 +1,24 @@
+module Stack(T; const CAP: uint32)
+
+var a: array CAP of T
+    n: integer
+    
+procedure push*(const x: T)
+begin 
+  a[n] := x; inc(n)
+end push
+
+procedure pop*(): T
+begin 
+  dec(n)
+  return a[n]
+end pop
+
+procedure count*(): integer
+begin 
+  return n
+end count
+
+begin 
+  n := 0
+end Stack

@@ -365,6 +365,7 @@ int ElfLinker::addOutputSection(const QByteArray& name, quint32 type, quint32 fl
     section->layoutStack = false;
     section->layoutHeap = false;
     section->synthetic = false;
+    section->vectorsIndex = -1;
     d_sections.append(section);
     return d_sections.size() - 1;
 }
@@ -585,9 +586,22 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
 {
     const QList<LinkLayout::Region>& layouts = d_layout.regions();
     const QList<LinkLayout::Place>& places = d_layout.places();
+    const QList<LinkLayout::Vectors>& vectors = d_layout.vectors();
+    const QList<LinkLayout::Placement>& placementOrder = d_layout.placementOrder();
     const QList<LinkLayout::What>& discards = d_layout.discards();
     bool hasDescriptor = false;
     bool wantsDescriptor = false;
+    bool hasCommon = false;
+
+    if( !vectors.isEmpty() && d_arch != ElfReader::ArchX86 &&
+        d_arch != ElfReader::ArchARM && d_arch != ElfReader::ArchRISCV )
+    {
+        d_error = "vectors require a 32-bit target";
+        return false;
+    }
+    for( int i = 0; i < vectors.size(); i++ )
+        if( vectors[i].name == ".rodata_desc" )
+            hasDescriptor = true;
 
     for( int i = 0; i < layouts.size(); i++ )
     {
@@ -615,6 +629,10 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
     for( int i = 0; i < d_files.size(); i++ )
     {
         InputFile* file = d_files[i];
+        const QList<ElfReader::Symbol> symbols = file->reader->symbols();
+        for( int s = 0; s < symbols.size(); s++ )
+            if( symbols[s].shndx == SHN_COMMON )
+                hasCommon = true;
         const int secCount = file->reader->sectionCount();
         file->secBucket.fill(-1, secCount);
         file->secDebug.fill(-1, secCount);
@@ -640,8 +658,27 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
         }
     }
 
-    for( int p = 0; p < places.size(); p++ )
+    for( int item = 0; item < placementOrder.size(); item++ )
     {
+        const LinkLayout::Placement& ordered = placementOrder[item];
+        if( ordered.kind == LinkLayout::Placement::VectorsStatement )
+        {
+            const LinkLayout::Vectors& vector = vectors[ordered.index];
+            int region = -1;
+            for( int i = 0; i < d_regions.size(); i++ )
+                if( d_regions[i].name == vector.region )
+                    region = i;
+            const int output = addOutputSection(vector.name, SHT_PROGBITS, SHF_ALLOC);
+            OutputSection* out = d_sections[output];
+            out->region = region;
+            out->align = 4;
+            out->size = vector.size;
+            out->memorySize = vector.size;
+            out->synthetic = true;
+            out->vectorsIndex = ordered.index;
+            continue;
+        }
+        const int p = ordered.index;
         const LinkLayout::Place& place = places[p];
         int region = -1;
         int loadRegion = -1;
@@ -755,6 +792,16 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
                 if( name == ".rodata_desc" )
                     d_descriptorSection = output;
             }
+        }
+        if( hasCommon && place.what.classId == LinkLayout::Bss && d_bssSection < 0 )
+        {
+            d_bssSection = addOutputSection(".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE);
+            OutputSection* out = d_sections[d_bssSection];
+            out->region = region;
+            out->classId = LinkLayout::Bss;
+            out->hasAddress = place.hasAddress;
+            out->address = place.address;
+            out->align = qMax((quint64)4, place.align);
         }
         if( !hasDescriptor && place.what.classId == LinkLayout::NoClass )
         {
@@ -906,38 +953,10 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
         out->layoutHeap = true;
     }
 
-    bool hasCommon = false;
-    for( int i = 0; i < d_files.size(); i++ )
-    {
-        const QList<ElfReader::Symbol> syms = d_files[i]->reader->symbols();
-        for( int s = 0; s < syms.size(); s++ )
-            if( syms[s].shndx == SHN_COMMON )
-                hasCommon = true;
-    }
     if( hasCommon && d_bssSection < 0 )
     {
-        int place = -1;
-        for( int i = 0; i < places.size(); i++ )
-            if( places[i].what.classId == LinkLayout::Bss )
-            {
-                place = i;
-                break;
-            }
-        if( place < 0 )
-        {
-            d_error = "no placement for class bss: COMMON";
-            return false;
-        }
-        int region = -1;
-        for( int i = 0; i < d_regions.size(); i++ )
-            if( d_regions[i].name == places[place].region )
-                region = i;
-        d_bssSection = addOutputSection(".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE);
-        d_sections[d_bssSection]->region = region;
-        d_sections[d_bssSection]->classId = LinkLayout::Bss;
-        d_sections[d_bssSection]->hasAddress = places[place].hasAddress;
-        d_sections[d_bssSection]->address = places[place].address;
-        d_sections[d_bssSection]->align = qMax((quint64)4, places[place].align);
+        d_error = "no placement for class bss: COMMON";
+        return false;
     }
 
     for( int i = 0; i < d_sections.size(); i++ )
@@ -998,6 +1017,7 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
             section->layoutStack = false;
             section->layoutHeap = false;
             section->synthetic = true;
+            section->vectorsIndex = -1;
             int insertAt = d_sections.size();
             for( int i = 0; i < d_sections.size(); i++ )
                 if( d_sections[i]->classId == LinkLayout::Bss )
@@ -1018,6 +1038,21 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
             d_gotOffset = 0;
         }
         d_gotSection = got;
+    }
+
+    for( int i = 0; i < d_sections.size(); i++ )
+    {
+        const OutputSection* vectorsSection = d_sections[i];
+        if( vectorsSection->vectorsIndex < 0 )
+            continue;
+        for( int n = 0; n < d_sections.size(); n++ )
+            if( n != i && d_sections[n]->name == vectorsSection->name )
+            {
+                d_error = QString::fromLatin1(
+                    "vectors section %1 duplicates output section %1")
+                        .arg(QString::fromLatin1(vectorsSection->name));
+                return false;
+            }
     }
 
     if( d_arch == ElfReader::ArchARM )
@@ -1096,7 +1131,8 @@ bool ElfLinker::prepareLayoutSections(const QString& outPath)
             }
             size += secSize;
         }
-        if( out->inputs.isEmpty() && out->synthetic )
+        if( out->inputs.isEmpty() && out->synthetic &&
+            out->vectorsIndex < 0 )
             size = out->data.size();
         out->size = size;
         out->memorySize = size;
@@ -1403,6 +1439,76 @@ bool ElfLinker::defineSymbol(const QByteArray& name, quint64 value, bool layoutS
     return true;
 }
 
+bool ElfLinker::resolveLayoutPosition(const QByteArray& reference, int position, quint64* value) const
+{
+    int region = -1;
+    for( int i = 0; i < d_regions.size(); i++ )
+        if( d_regions[i].name == reference )
+            region = i;
+    if( region >= 0 )
+    {
+        *value = position == LinkLayout::Start ? d_regions[region].base :
+            position == LinkLayout::End ?
+                d_regions[region].base + d_regions[region].cursor :
+                d_regions[region].base;
+        return true;
+    }
+
+    const int classId = LinkLayout::classId(reference);
+    int output = -1;
+    if( classId != LinkLayout::NoClass )
+    {
+        for( int n = 0; n < d_sections.size(); n++ )
+            if( d_sections[n]->classId == classId )
+            {
+                output = n;
+                break;
+            }
+        if( output < 0 )
+            return false;
+        quint64 start = d_sections[output]->address;
+        quint64 end = start + d_sections[output]->size;
+        for( int n = output + 1; n < d_sections.size(); n++ )
+            if( d_sections[n]->classId == classId )
+            {
+                if( d_sections[n]->address < start )
+                    start = d_sections[n]->address;
+                if( d_sections[n]->address + d_sections[n]->size > end )
+                    end = d_sections[n]->address + d_sections[n]->size;
+            }
+        *value = position == LinkLayout::Start ? start :
+            position == LinkLayout::End ? end : d_sections[output]->loadAddress;
+        return true;
+    }
+
+    output = findOutputSection(reference);
+    if( output < 0 )
+        for( int n = 0; n < d_sections.size(); n++ )
+            if( d_sections[n]->layoutStack &&
+                (reference == d_sections[n]->name ||
+                 (reference == "stack" && d_sections[n]->name == ".stack") ||
+                 reference == d_sections[n]->name.mid(7)) )
+            {
+                output = n;
+                break;
+            }
+    if( output < 0 && (reference == "heap" || reference == ".heap") )
+        for( int n = 0; n < d_sections.size(); n++ )
+            if( d_sections[n]->layoutHeap )
+            {
+                output = n;
+                break;
+            }
+    if( output < 0 )
+        return false;
+
+    const OutputSection* section = d_sections[output];
+    *value = position == LinkLayout::Start ? section->address :
+        position == LinkLayout::End ?
+            section->address + section->size : section->loadAddress;
+    return true;
+}
+
 bool ElfLinker::defineLayoutSymbols()
 {
     for( int i = 0; i < d_regions.size(); i++ )
@@ -1529,80 +1635,9 @@ bool ElfLinker::defineLayoutSymbols()
     {
         const LinkLayout::Symbol& symbol = symbols[i];
         quint64 value = symbol.value;
-        bool found = symbol.position == LinkLayout::NoPosition;
         const QByteArray& ref = symbol.reference;
-        int region = -1;
-        for( int r = 0; r < d_regions.size(); r++ )
-            if( d_regions[r].name == ref )
-                region = r;
-        if( region >= 0 )
-        {
-            found = true;
-            value = symbol.position == LinkLayout::Start ? d_regions[region].base :
-                symbol.position == LinkLayout::End ?
-                    d_regions[region].base + d_regions[region].cursor :
-                    d_regions[region].base;
-        }else
-        {
-            const int classId = LinkLayout::classId(ref);
-            int output = -1;
-            if( classId != LinkLayout::NoClass )
-            {
-                for( int n = 0; n < d_sections.size(); n++ )
-                    if( d_sections[n]->classId == classId )
-                    {
-                        output = n;
-                        break;
-                    }
-                if( output >= 0 )
-                {
-                    quint64 start = d_sections[output]->address;
-                    quint64 end = start + d_sections[output]->size;
-                    for( int n = output + 1; n < d_sections.size(); n++ )
-                        if( d_sections[n]->classId == classId )
-                        {
-                            if( d_sections[n]->address < start )
-                                start = d_sections[n]->address;
-                            if( d_sections[n]->address + d_sections[n]->size > end )
-                                end = d_sections[n]->address + d_sections[n]->size;
-                        }
-                    value = symbol.position == LinkLayout::Start ? start :
-                        symbol.position == LinkLayout::End ? end :
-                        d_sections[output]->loadAddress;
-                    found = true;
-                }
-            }else
-            {
-                output = findOutputSection(ref);
-                if( output < 0 )
-                {
-                    for( int n = 0; n < d_sections.size(); n++ )
-                        if( d_sections[n]->layoutStack &&
-                            (ref == d_sections[n]->name ||
-                             (ref == "stack" && d_sections[n]->name == ".stack") ||
-                             ref == d_sections[n]->name.mid(7)) )
-                        {
-                            output = n;
-                            break;
-                        }
-                }
-                if( output < 0 && (ref == "heap" || ref == ".heap") )
-                    for( int n = 0; n < d_sections.size(); n++ )
-                        if( d_sections[n]->layoutHeap )
-                        {
-                            output = n;
-                            break;
-                        }
-                if( output >= 0 )
-                {
-                    const OutputSection* section = d_sections[output];
-                    value = symbol.position == LinkLayout::Start ? section->address :
-                        symbol.position == LinkLayout::End ?
-                            section->address + section->size : section->loadAddress;
-                    found = true;
-                }
-            }
-        }
+        const bool found = symbol.position == LinkLayout::NoPosition ||
+            resolveLayoutPosition(ref, symbol.position, &value);
         if( !found )
         {
             d_error = QString::fromLatin1("layout symbol %1 refers to unknown %2")
@@ -2189,9 +2224,101 @@ bool ElfLinker::linkLayout(const QString& outPath)
         return false;
     if( d_gotSection >= 0 )
         d_gotAddr = sectionAddress(d_gotSection) + d_gotOffset;
-    if( !resolveSymbols() || !buildGot() || !applyRelocations() )
+    if( !resolveSymbols() || !fillVectors() || !buildGot() ||
+        !applyRelocations() )
         return false;
     return writeExecutable(outPath);
+}
+
+bool ElfLinker::fillVectors()
+{
+    const QList<LinkLayout::Vectors>& vectors = d_layout.vectors();
+    for( int i = 0; i < d_sections.size(); i++ )
+    {
+        OutputSection* section = d_sections[i];
+        if( section->vectorsIndex < 0 )
+            continue;
+        if( section->vectorsIndex >= vectors.size() )
+        {
+            d_error = "invalid vectors section index";
+            return false;
+        }
+        const LinkLayout::Vectors& vector = vectors[section->vectorsIndex];
+        if( vector.size > 0x7fffffffULL )
+        {
+            d_error = QString::fromLatin1("vectors section %1 is too large")
+                    .arg(QString::fromLatin1(vector.name));
+            return false;
+        }
+        section->data = QByteArray((int)vector.size, '\0');
+        for( int v = 0; v < vector.values.size(); v++ )
+        {
+            const LinkLayout::Vectors::Value& item = vector.values[v];
+            if( item.kind == LinkLayout::Vectors::String )
+            {
+                for( int b = 0; b < item.text.size(); b++ )
+                    section->data[(int)item.offset + b] = item.text.at(b);
+                continue;
+            }else if( item.kind == LinkLayout::Vectors::Bytes )
+            {
+                for( int b = 0; b < item.bytes.size(); b++ )
+                    section->data[(int)item.offset + b] = item.bytes.at(b);
+                continue;
+            }else if( item.kind == LinkLayout::Vectors::Zero )
+                continue;
+
+            quint64 value = 0;
+            if( item.kind == LinkLayout::Vectors::Word )
+                value = item.number;
+            else if( item.kind == LinkLayout::Vectors::Entry )
+            {
+                QByteArray entryName = d_layout.entry();
+                if( entryName.isEmpty() )
+                    entryName = "_start";
+                if( !d_globalSymbols.contains(entryName) )
+                {
+                    d_error = QString::fromLatin1(
+                        "entry symbol %1 is undefined in vectors section %2")
+                            .arg(QString::fromLatin1(entryName))
+                            .arg(QString::fromLatin1(vector.name));
+                    return false;
+                }
+                value = d_globalSymbols.value(entryName);
+            }else if( item.kind == LinkLayout::Vectors::Symbol )
+            {
+                if( !d_globalSymbols.contains(item.name) )
+                {
+                    d_error = QString::fromLatin1(
+                        "undefined symbol %1 in vectors section %2")
+                            .arg(QString::fromLatin1(item.name))
+                            .arg(QString::fromLatin1(vector.name));
+                    return false;
+                }
+                value = d_globalSymbols.value(item.name);
+            }else if( item.kind == LinkLayout::Vectors::Position )
+            {
+                if( !resolveLayoutPosition(item.name, item.position, &value) )
+                {
+                    d_error = QString::fromLatin1(
+                        "vectors section %1 refers to unknown position %2")
+                            .arg(QString::fromLatin1(vector.name))
+                            .arg(QString::fromLatin1(item.name));
+                    return false;
+                }
+            }
+            if( value > 0xffffffffULL )
+            {
+                d_error = QString::fromLatin1(
+                    "value in vectors section %1 exceeds 32 bits")
+                        .arg(QString::fromLatin1(vector.name));
+                return false;
+            }
+            writeLE32(reinterpret_cast<quint8*>(
+                          section->data.data() + item.offset),
+                      (quint32)value);
+        }
+    }
+    return true;
 }
 
 bool ElfLinker::writeExecutable(const QString& outPath)

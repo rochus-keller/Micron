@@ -247,7 +247,7 @@ bool Rl::Code::compileProc(int procIdx)
         }
 
         case LL_ceq_i4: case LL_ceq_i8: case LL_ceq_r4: case LL_ceq_r8:
-        case LL_ceq_p: case LL_ceq_pp:
+        case LL_ceq_p: case LL_ceq_pp: case LL_ceq_ipp:
         case LL_cgt_i4: case LL_cgt_i8: case LL_cgt_r4: case LL_cgt_r8:
         case LL_cgt_u4: case LL_cgt_u8: case LL_cgt_p:
         case LL_clt_i4: case LL_clt_i8: case LL_clt_r4: case LL_clt_r8:
@@ -1211,7 +1211,7 @@ bool Rl::Code::dumpProc(QTextStream& out, int procIdx)
         case LL_shl_i4: case LL_shl_i8: case LL_shr_i4: case LL_shr_i8:
         case LL_shr_un_i4: case LL_shr_un_i8:
         case LL_ceq_i4: case LL_ceq_i8: case LL_ceq_r4: case LL_ceq_r8:
-        case LL_ceq_p: case LL_ceq_pp:
+        case LL_ceq_p: case LL_ceq_pp: case LL_ceq_ipp:
         case LL_cgt_i4: case LL_cgt_i8: case LL_cgt_r4: case LL_cgt_r8:
         case LL_cgt_u4: case LL_cgt_u8: case LL_cgt_p:
         case LL_clt_i4: case LL_clt_i8: case LL_clt_r4: case LL_clt_r8:

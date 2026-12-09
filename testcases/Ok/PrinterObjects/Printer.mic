@@ -1,0 +1,19 @@
+module Printer(T) [level = 3]
+
+type Writer* = interface proc write() end
+
+where T: Writer
+
+type Printer* = record count: integer end
+
+procedure Printer.writeTwice*(x: ^T)
+begin
+  x.write(); x.write(); inc(self.count, 2)
+end writeTwice
+
+procedure Printer.total*(): integer
+begin 
+  return self.count
+end total
+
+end Printer

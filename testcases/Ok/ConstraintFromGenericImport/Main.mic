@@ -1,0 +1,20 @@
+module Main [level = 2]
+
+type Word = record s: array 8 of char end
+
+procedure Word.less*(other: ^Word): boolean
+begin 
+  return self.s < other.s
+end less
+
+import S := Sorter(Word)
+
+var a: array 4 of Word
+    i: integer
+    
+begin
+  a[0].s := "pear"; a[1].s := "apple"; a[2].s := "fig"; a[3].s := "kiwi"
+  S.sort(@a, 4)
+  for i := 0 to 3 do print(a[i].s); print(" ") end
+  println("")
+end Main

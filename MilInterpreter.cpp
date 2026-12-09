@@ -1194,6 +1194,12 @@ bool Interpreter::Imp::executeLoop(Frame* frame, int& pc)
                 frame->pushI4( a.iface == b.iface && a.obj == b.obj );
                 pc++;
             } vmbreak;
+        vmcase(ceq_ipp) {
+                IfaceRef a = frame->popIfaceRef();
+                IfaceRef b = frame->popIfaceRef();
+                frame->pushI4( a.obj == b.obj );
+                pc++;
+            } vmbreak;
         vmcase(cgt_i4)
                 VM_COMPARE_OP(qint32,>)
             vmbreak;

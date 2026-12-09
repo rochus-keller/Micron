@@ -1,0 +1,19 @@
+module Main
+
+import L := List(char, 8)
+       S := Stack(L.List, 4)
+       
+var w: L.List
+    i: integer
+    
+begin
+    w.init(); w.appendEnd('a'); w.appendEnd('b')
+    S.push(w)
+    w.init(); w.appendEnd('x'); w.appendEnd('y'); w.appendEnd('z')
+    S.push(w)
+    while S.count() > 0 do
+        w := S.pop()
+        while w.count() > 0 do print(w.removeEnd()) end
+        println("")
+    end
+end Main

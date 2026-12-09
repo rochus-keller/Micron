@@ -82,6 +82,50 @@ namespace Mil
             int line;
         };
 
+        struct Vectors
+        {
+            enum ValueKind {
+                Word,
+                Entry,
+                Symbol,
+                Position,
+                String,
+                Bytes,
+                Zero
+            };
+
+            struct Value
+            {
+                Value();
+                ValueKind kind;
+                quint64 number;
+                int position;
+                QByteArray name;
+                QByteArray text;
+                QByteArray bytes;
+                quint32 offset;
+            };
+
+            Vectors();
+            QByteArray name;
+            QByteArray region;
+            QList<Value> values;
+            quint64 size;
+            int line;
+        };
+
+        struct Placement
+        {
+            enum Kind {
+                PlaceStatement,
+                VectorsStatement
+            };
+
+            Placement();
+            Kind kind;
+            int index;
+        };
+
         struct Stack
         {
             Stack();
@@ -108,6 +152,8 @@ namespace Mil
         QByteArray entry() const { return d_entry; }
         const QList<Region>& regions() const { return d_regions; }
         const QList<Place>& places() const { return d_places; }
+        const QList<Vectors>& vectors() const { return d_vectors; }
+        const QList<Placement>& placementOrder() const { return d_placementOrder; }
         const QList<What>& discards() const { return d_discards; }
         const QList<Stack>& stacks() const { return d_stacks; }
         const QList<QByteArray>& heaps() const { return d_heaps; }
@@ -128,6 +174,8 @@ namespace Mil
         QByteArray d_entry;
         QList<Region> d_regions;
         QList<Place> d_places;
+        QList<Vectors> d_vectors;
+        QList<Placement> d_placementOrder;
         QList<What> d_discards;
         QList<Stack> d_stacks;
         QList<QByteArray> d_heaps;

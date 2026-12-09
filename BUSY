@@ -99,6 +99,7 @@ let mil : SourceSet {
         ./MilValidator.cpp
         ./MilCeeGen.cpp
         ./MilInterpreter.cpp
+        ./MilLinkLayout.cpp
         ./runtime/MIC++.c
         ./oakwood/Time+.c
         ./oakwood/MathL+.c

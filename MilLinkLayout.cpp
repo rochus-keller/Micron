@@ -32,7 +32,8 @@ namespace Mil
         WordToken,
         StringToken,
         NumberToken,
-        EqualToken
+        EqualToken,
+        CommaToken
     };
 
     class LayoutParser
@@ -51,6 +52,10 @@ namespace Mil
         bool parseWhat(LinkLayout::What* what);
         bool parseMemory();
         bool parsePlace();
+        bool parseVectors(int line);
+        bool appendVectorValue(LinkLayout::Vectors* vectors,
+                               LinkLayout::Vectors::Value* value,
+                               quint64 size, int line);
         bool parseDiscard();
         bool parseStack();
         bool parseHeap();
@@ -115,6 +120,11 @@ namespace Mil
             d_token = EqualToken;
             return true;
         }
+        if( c == ',' )
+        {
+            d_token = CommaToken;
+            return true;
+        }
         if( c == '"' )
         {
             while( d_offset < d_source.size() )
@@ -126,12 +136,12 @@ namespace Mil
                     return true;
                 }
                 if( ch >= 0x80 )
-                    return fail("non-ASCII byte outside comment", d_line);
+                    return fail("non-ASCII byte in string", d_line);
                 if( ch == '\\' && d_offset < d_source.size() )
                 {
                     ch = (unsigned char)d_source.at(d_offset++);
                     if( ch >= 0x80 )
-                        return fail("non-ASCII byte outside comment", d_line);
+                        return fail("non-ASCII byte in string", d_line);
                 }
                 if( ch == '\n' )
                     d_line++;
@@ -311,7 +321,135 @@ namespace Mil
                     return false;
             }
         }
+        LinkLayout::Placement order;
+        order.kind = LinkLayout::Placement::PlaceStatement;
+        order.index = d_layout->d_places.size();
         d_layout->d_places.append(place);
+        d_layout->d_placementOrder.append(order);
+        return true;
+    }
+
+    bool LayoutParser::appendVectorValue(LinkLayout::Vectors* vectors,
+                                         LinkLayout::Vectors::Value* value,
+                                         quint64 size, int line)
+    {
+        if( (value->kind == LinkLayout::Vectors::Word ||
+             value->kind == LinkLayout::Vectors::Entry ||
+             value->kind == LinkLayout::Vectors::Symbol ||
+             value->kind == LinkLayout::Vectors::Position) &&
+            vectors->size % 4 )
+            return fail("word value is not aligned to four bytes", line);
+        if( vectors->size > 0xffffffffULL ||
+            size > 0xffffffffULL - vectors->size )
+            return fail("vectors section exceeds ELF32 range", line);
+        value->offset = (quint32)vectors->size;
+        vectors->values.append(*value);
+        vectors->size += size;
+        return true;
+    }
+
+    bool LayoutParser::parseVectors(int line)
+    {
+        LinkLayout::Vectors vectors;
+        vectors.name = ".vectors";
+        vectors.line = line;
+        if( d_token == StringToken )
+        {
+            vectors.name = d_text;
+            if( !next() )
+                return false;
+        }
+        if( !takeWord("in") || !takeName(&vectors.region) )
+            return false;
+
+        while( true )
+        {
+            const int valueLine = d_tokenLine;
+            LinkLayout::Vectors::Value value;
+            quint64 size = 4;
+            if( d_token == NumberToken )
+            {
+                value.kind = LinkLayout::Vectors::Word;
+                if( !takeNumber(&value.number) )
+                    return false;
+                if( value.number > 0xffffffffULL )
+                    return fail("word value exceeds 32 bits", valueLine);
+            }else if( word("entry") )
+            {
+                value.kind = LinkLayout::Vectors::Entry;
+                if( !next() )
+                    return false;
+            }else if( word("start") || word("end") || word("load") )
+            {
+                value.kind = LinkLayout::Vectors::Position;
+                value.position = word("start") ? LinkLayout::Start :
+                    word("end") ? LinkLayout::End : LinkLayout::Load;
+                if( !next() )
+                    return false;
+                if( word("entry") || word("start") || word("end") ||
+                    word("load") || word("bytes") || word("zero") ||
+                    word("size") )
+                    return fail("expected a non-keyword position name");
+                if( !takeName(&value.name) )
+                    return false;
+            }else if( word("bytes") )
+            {
+                value.kind = LinkLayout::Vectors::Bytes;
+                if( !next() )
+                    return false;
+                if( d_token != NumberToken )
+                    return fail("expected a byte value");
+                do
+                {
+                    const int byteLine = d_tokenLine;
+                    quint64 byte = 0;
+                    if( !takeNumber(&byte) )
+                        return false;
+                    if( byte > 255 )
+                        return fail("byte value exceeds 255", byteLine);
+                    value.bytes.append((char)byte);
+                }while( d_token == NumberToken );
+                size = value.bytes.size();
+            }else if( word("zero") )
+            {
+                value.kind = LinkLayout::Vectors::Zero;
+                if( !next() || !takeNumber(&value.number) )
+                    return false;
+                size = value.number;
+            }else if( d_token == StringToken )
+            {
+                value.kind = LinkLayout::Vectors::String;
+                value.text = d_text;
+                if( !next() || !takeWord("size") ||
+                    !takeNumber(&value.number) )
+                    return false;
+                if( (quint64)value.text.size() > value.number )
+                    return fail("string exceeds its declared size", valueLine);
+                size = value.number;
+            }else if( d_token == WordToken && !word("size") )
+            {
+                value.kind = LinkLayout::Vectors::Symbol;
+                value.name = d_text;
+                if( !next() )
+                    return false;
+            }else
+                return fail("expected a vectors value");
+
+            if( !appendVectorValue(&vectors, &value, size, valueLine) )
+                return false;
+            if( d_token != CommaToken )
+                break;
+            if( !next() )
+                return false;
+            if( d_token == EndToken )
+                return fail("expected a vectors value");
+        }
+
+        LinkLayout::Placement order;
+        order.kind = LinkLayout::Placement::VectorsStatement;
+        order.index = d_layout->d_vectors.size();
+        d_layout->d_vectors.append(vectors);
+        d_layout->d_placementOrder.append(order);
         return true;
     }
 
@@ -396,6 +534,11 @@ namespace Mil
             {
                 if( !next() || !parsePlace() )
                     return false;
+            }else if( word("vectors") )
+            {
+                const int line = d_tokenLine;
+                if( !next() || !parseVectors(line) )
+                    return false;
             }else if( word("discard") )
             {
                 if( !next() || !parseDiscard() )
@@ -427,6 +570,21 @@ LinkLayout::Region::Region() : origin(0), size(0), align(1), rights(0),
 }
 
 LinkLayout::Place::Place() : align(0), address(0), hasAddress(false), line(1)
+{
+}
+
+LinkLayout::Vectors::Value::Value() :
+    kind(LinkLayout::Vectors::Word), number(0),
+    position(LinkLayout::NoPosition), offset(0)
+{
+}
+
+LinkLayout::Vectors::Vectors() : name(".vectors"), size(0), line(1)
+{
+}
+
+LinkLayout::Placement::Placement() :
+    kind(PlaceStatement), index(-1)
 {
 }
 
@@ -610,6 +768,51 @@ bool LinkLayout::validate(QString* error) const
             return false;
         }
     }
+    QSet<QByteArray> vectorNames;
+    for( int i = 0; i < d_vectors.size(); i++ )
+    {
+        const Vectors& vectors = d_vectors[i];
+        if( regionIndex(vectors.region) < 0 )
+        {
+            if( error )
+                *error = QString::fromLatin1("layout line %1: vectors refer to unknown region %2")
+                        .arg(vectors.line).arg(QString::fromLatin1(vectors.region));
+            return false;
+        }
+        if( vectors.name.isEmpty() )
+        {
+            if( error )
+                *error = QString::fromLatin1("layout line %1: vectors section name is empty")
+                        .arg(vectors.line);
+            return false;
+        }
+        if( vectorNames.contains(vectors.name) )
+        {
+            if( error )
+                *error = QString::fromLatin1("layout line %1: duplicate vectors section %2")
+                        .arg(vectors.line).arg(QString::fromLatin1(vectors.name));
+            return false;
+        }
+        vectorNames.insert(vectors.name);
+        for( int p = 0; p < d_places.size(); p++ )
+        {
+            if( d_places[p].what.classId != NoClass )
+                continue;
+            for( int n = 0; n < d_places[p].what.patterns.size(); n++ )
+            {
+                const QByteArray& pattern = d_places[p].what.patterns[n];
+                const int star = pattern.indexOf('*');
+                const QByteArray outputName = star < 0 ? pattern : pattern.left(star);
+                if( outputName == vectors.name )
+                {
+                    if( error )
+                        *error = QString::fromLatin1("layout line %1: vectors section %2 duplicates a placed output name")
+                                .arg(vectors.line).arg(QString::fromLatin1(vectors.name));
+                    return false;
+                }
+            }
+        }
+    }
     for( int i = 0; i < d_stacks.size(); i++ )
     {
         if( regionIndex(d_stacks[i].region) < 0 )
@@ -647,6 +850,8 @@ bool LinkLayout::parse(const QByteArray& source, QString* error)
     d_entry.clear();
     d_regions.clear();
     d_places.clear();
+    d_vectors.clear();
+    d_placementOrder.clear();
     d_discards.clear();
     d_stacks.clear();
     d_heaps.clear();
@@ -660,3 +865,4 @@ bool LinkLayout::parse(const QByteArray& source, QString* error)
     return validate(error);
 }
 }
+

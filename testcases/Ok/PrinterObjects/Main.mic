@@ -1,0 +1,30 @@
+module Main [level = 4]
+
+type Shape = object end
+     Star = object (Shape) end
+     
+procedure Shape.write*()
+begin 
+  print("?")
+end write
+
+procedure Star.write*()
+begin 
+  print("*")
+end write
+
+import p := Printer(Shape)
+
+var pr: p.Printer
+    s: ^Shape
+    st: ^Star
+    
+begin
+  pr.count := 0
+  new(st); s := st
+  pr.writeTwice(s)
+  new(s)
+  pr.writeTwice(s)
+  println("")
+  println(pr.total())
+end Main

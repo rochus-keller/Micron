@@ -2374,6 +2374,16 @@ int Renderer::emitOp(Procedure& proc, int pc)
         }
         return 1;
 
+    case LL_ceq_ipp:
+        // Compare two interface references by their object pointer only
+        popRegPair(ECX, EDX); // ECX=vtable, EDX=obj
+        popRegPair(ECX, EAX);
+        em.cmp_rr(EAX, EDX);
+        em.setcc(CC_E, EAX);
+        em.movzx_rb_reg(EAX, EAX);
+        pushReg(EAX);
+        return 1;
+
     // i1 from various
     case LL_conv_i1_i4: popReg(EAX); em.movsx_rb_reg(EAX, EAX); pushReg(EAX); return 1;
     case LL_conv_i1_i8: popRegPair(EAX, EDX); em.movsx_rb_reg(EAX, EAX); pushReg(EAX); return 1;

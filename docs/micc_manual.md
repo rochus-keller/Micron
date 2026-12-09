@@ -78,10 +78,14 @@ Without a layout, micc uses the hosted scheme, e.g. on Linux with base address `
 in case of a `rv32-esp32` target, the following preconfigured layout is used:
 
 ```
+// this is the version which was empirically found for the ESP32-P4 revision v1.0 (Olimex ESP32-P4-PC);
+// for other revisions it may be too conservative or need adjusting via --layout
+entry _start
 memory IROM at 0x40010000 size 16M rx
 memory DROM follows IROM align 64K size 16M r
-memory SRAM_LO at 0x4FF00000 size 0x60000 rw
-memory SRAM_HI at 0x4FF60000 size 0x60000 rwx
+memory SRAM_LO at 0x4FF20000 size 0x5D000 rw     // .bss   4FF20000-4FF7D000
+memory SRAM_ST at 0x4FF7D000 size 0x2000 rwx     // stack  4FF7D000-4FF7F000
+memory SRAM_HI at 0x4FF80000 size 0x2C000 rwx    // .data  4FF80000-4FFAC000
 place section ".vectab" in IROM
 place section ".text.start" in IROM
 place text in IROM
@@ -91,7 +95,7 @@ place init in DROM
 place bss in SRAM_LO
 place data in SRAM_HI
 discard unwind
-stack 16K in SRAM_HI
+stack 8K in SRAM_ST
 ```
 
 ## Targets

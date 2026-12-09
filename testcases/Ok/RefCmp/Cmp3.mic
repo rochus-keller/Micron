@@ -1,0 +1,83 @@
+module Cmp3 [ level = 4 ]
+type
+  O0 = object x: integer end
+  O1 = object(O0) b: integer end
+  I = interface proc Get(): integer end
+  J = interface proc Get(): integer end
+  P1 = procedure(a: integer)
+  P3 = procedure(a: integer)
+  M = proc(^)(): integer
+var
+  o0, o0b: ^O0; o1: ^O1; a: ^any; v0, v0b: O0; v1: O1
+  i, i2: I; j: J
+  p1: P1; p3: P3; m, m2: M
+
+proc O0.Get(): integer begin return 42 end Get
+proc O0.Get2(): integer begin return 43 end Get2
+proc Foo(a: integer) begin end Foo
+
+begin
+  i := nil; i2 := nil; j := nil; m := nil; m2 := nil; p1 := nil; p3 := nil
+  println(i = nil); println(i # nil); println(nil = i); println(nil # i)
+  println(m = nil); println(m # nil); println(nil = m); println(nil # m)
+  
+  o0 := @v0; o0b := @v0b; o1 := @v1
+  i := o0; j := o0; i2 := o0b; m := o0.Get; m2 := o0.Get2
+  println(i = nil); println(i # nil); println(nil = i)
+  println(m = nil); println(m # nil); println(nil = m)
+  println(i = i2); println(i # i2)  // different objects
+  i2 := o0
+  println(i = i2); println(i # i2) // same object, same interface
+  println(m = m2); println(m # m2)   // same self, different method
+  m2 := o0.Get
+  println(m = m2); println(m # m2)  // same self, same method
+  m2 := o0b.Get
+  println(m = m2)    // different self, same method
+  p1 := Foo; p3 := Foo
+  println(p1 = p3); println(p1 # p3)
+  p3 := nil
+  println(p1 = p3); println(p3 = nil)
+  println(o0 = o1); println(o1 = o0); println(o0 = a); println(a = o0)
+  a := o0
+  println(o0 = a); println(a = o1)
+  println(o0 # nil); println(nil = o1)
+end Cmp3
+
+(* output:
+
+true
+false
+true
+false
+true
+false
+true
+false
+false
+true
+false
+false
+true
+false
+false
+true
+true
+false
+false
+true
+true
+false
+false
+true
+false
+false
+true
+false
+false
+false
+false
+true
+false
+true
+false
+*)

@@ -1,0 +1,16 @@
+module Search(T) [level = 2]
+
+where T: interface 
+           proc equal(other: ^T): boolean 
+         end
+
+procedure indexOf*(const a: ^[]T; n: integer; x: ^T): integer
+var i: integer
+begin
+  for i := 0 to n-1 do
+      if a[i].equal(x) then return i end
+  end
+  return -1
+end indexOf
+
+end Search

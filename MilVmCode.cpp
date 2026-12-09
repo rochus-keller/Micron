@@ -223,6 +223,30 @@ bool Code::compileProc(Declaration *proc)
     return translateProcDecl(proc);
 }
 
+void Code::createVtables(Declaration* module)
+{
+    Declaration* sub = module->subs;
+    while(sub)
+    {
+        if( sub->kind == Declaration::TypeDecl && sub->getType() &&
+                (sub->getType()->kind == Type::Object || (sub->getType()->typebound && sub->getType()->kind == Type::Struct)) &&
+                findVtable(sub->getType()) == -1 )
+        {
+            Vtable* vt = new Vtable();
+            vtables.push_back(vt);
+            vt->type = sub->getType();
+            if( sub->getType()->getType() )
+            {
+                const int i = findVtable(deref(sub->getType()->getType()));
+                if( i != -1 )
+                    vt->parent = vtables[i];
+            }
+            vt->methods.resize(vt->type->getMethodTable().size());
+        }
+        sub = sub->next;
+    }
+}
+
 bool Code::translateModule(Declaration* module)
 {
     Q_ASSERT(module && module->kind == Declaration::Module);
@@ -241,25 +265,7 @@ bool Code::translateModule(Declaration* module)
         sub = sub->next;
     }
 
-    sub = module->subs;
-    while(sub)
-    {
-        if( sub->kind == Declaration::TypeDecl && sub->getType() &&
-                (sub->getType()->kind == Type::Object || (sub->getType()->typebound && sub->getType()->kind == Type::Struct)) )
-        {
-            Vtable* vt = new Vtable();
-            vtables.push_back(vt);
-            vt->type = sub->getType();
-            if( sub->getType()->getType() )
-            {
-                const int i = findVtable(deref(sub->getType()->getType()));
-                if( i != -1 )
-                    vt->parent = vtables[i];
-            }
-            vt->methods.resize(vt->type->getMethodTable().size());
-        }
-        sub = sub->next;
-    }
+    createVtables(module);
 
     // look for the init procedure or synthesize one
     Declaration* init = module->findInitProc();
@@ -302,7 +308,13 @@ bool Code::translateProcDecl(Declaration* proc)
         Q_ASSERT(cls);
         if( cls->kind == Type::Object || (cls->typebound && cls->kind == Type::Struct) )
         {
-            const int vtidx = findVtable(cls);
+            int vtidx = findVtable(cls);
+            if( vtidx == -1 )
+            {
+                // a generic instance can call methods of its importer before the importer was translated
+                createVtables(cls->decl->getModule());
+                vtidx = findVtable(cls);
+            }
             Q_ASSERT(vtidx != -1);
             vtables[vtidx]->methods[proc->getPd()->slot] = cur;
             if(proc->override_)
@@ -1380,8 +1392,9 @@ bool Code::translateExpr(Procedure& proc, Expression* e)
                 rhsT->kind == Type::Pointer || (rhsT->kind == Type::Proc && !rhsT->typebound) ||
                 lhsT->kind == Type::NIL || rhsT->kind == Type::NIL)
             emitOp(proc, LL_ceq_p);
+        else if( lhsT->kind == Type::Interface || rhsT->kind == Type::Interface )
+            emitOp(proc, LL_ceq_ipp);
         else if( (lhsT->kind == Type::Proc && lhsT->typebound) || (rhsT->kind == Type::Proc && rhsT->typebound) ||
-                 (lhsT->kind == Type::Interface) || (rhsT->kind == Type::Interface) ||
                  lhsT->kind == Type::DBLNIL || rhsT->kind == Type::DBLNIL )
             emitOp(proc, LL_ceq_pp);
         else

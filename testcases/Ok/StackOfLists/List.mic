@@ -1,0 +1,30 @@
+module List(T; const CAP: uint32)
+
+type List* = record 
+                a: array CAP of T
+                n: integer 
+             end
+             
+procedure List.init*()
+begin 
+  self.n := 0
+end init
+
+procedure List.appendEnd*(x: T)
+begin 
+  self.a[self.n] := x
+  inc(self.n)
+end appendEnd
+
+procedure List.removeEnd*(): T
+begin 
+  dec(self.n)
+  return self.a[self.n]
+end removeEnd
+
+procedure List.count*(): integer
+begin 
+  return self.n
+end count
+
+end List

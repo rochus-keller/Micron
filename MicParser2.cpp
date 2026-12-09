@@ -771,13 +771,46 @@ void Parser2::checkPointerResolved(Type * ptr)
 
 void Parser2::replaceAll(Type *what, Type *by)
 {
+    QSet<Declaration*> visited;
     Declaration* d = thisMod->link;
+    while(d)
+    {
+        replaceAll(d, what, by);
+        if( d->kind == Declaration::Import )
+            replaceAllInInstance(d, what, by, visited);
+        d = d->next;
+    }
+    d = mdl->getHelper();
     while(d)
     {
         replaceAll(d, what, by);
         d = d->next;
     }
-    d = mdl->getHelper();
+}
+
+void Parser2::replaceAllInInstance(Declaration* import, Type* what, Type* by, QSet<Declaration*>& visited)
+{
+    // support for:  import O := Order(T)  where T: O.Ordered
+    const Import imp = import->data.value<Import>();
+    Declaration* module = imp.resolved;
+    if( module == 0 || visited.contains(module) )
+        return;
+    bool found = false;
+    for( int i = 0; i < imp.metaActuals.size(); i++ )
+        if( imp.metaActuals[i].type == what )
+            found = true;
+    if( !found )
+        return;
+    visited.insert(module);
+    Declaration* d = module->link;
+    while(d)
+    {
+        replaceAll(d, what, by);
+        if( d->kind == Declaration::Import )
+            replaceAllInInstance(d, what, by, visited);
+        d = d->next;
+    }
+    d = module->next; // the helper declarations of a closed module
     while(d)
     {
         replaceAll(d, what, by);
@@ -791,6 +824,8 @@ void Parser2::replaceAll(Declaration * d, Type *what, Type *by)
     {
     case Declaration::TypeDecl: {
             Type* t = d->getType();
+            if( t == 0 )
+                break;
             foreach(Declaration* sub, t->subs)
                 replaceAll(sub, what, by);
             if( t->getType() == what ) // check Array, Proc and Pointer types
@@ -991,7 +1026,8 @@ bool Parser2::assigCompat(Type* lhs, Type* rhs, const RowCol& pos)
         return true;
 
     if( lhs->kind == Type::Proc && rhs->kind == Type::Proc )
-        return matchFormals(lhs->subs, rhs->subs) && matchResultType(lhs->getType(),rhs->getType());
+        return lhs->typebound == rhs->typebound &&
+                matchFormals(lhs->subs, rhs->subs) && matchResultType(lhs->getType(),rhs->getType());
 
     return false;
 }
@@ -1155,11 +1191,27 @@ bool Parser2::equalTypes(Type* lhs, Type* rhs) const
         return true;
 
     // Ta and Tb are procedure types whose formal parameters match,
-    if( lhs->kind == Type::Proc && rhs->kind == Type::Proc && matchFormals(lhs->subs,rhs->subs) &&
-            matchResultType(lhs->getType(), rhs->getType()))
+    // and are both either type-bound or not
+    if( lhs->kind == Type::Proc && rhs->kind == Type::Proc && lhs->typebound == rhs->typebound &&
+            matchFormals(lhs->subs,rhs->subs) && matchResultType(lhs->getType(), rhs->getType()))
         return true;
 
     return false;
+}
+
+bool Parser2::comparablePointers(Type* lhs, Type* rhs)
+{
+    checkPointerResolved(lhs);
+    checkPointerResolved(rhs);
+    Type* lb = lhs->getType();
+    Type* rb = rhs->getType();
+    if( lb == 0 || rb == 0 )
+        return false;
+    if( lb->kind == Type::Any || rb->kind == Type::Any )
+        return true;
+    if( equalTypes(lb, rb) )
+        return true;
+    return Type::isSubtype(lb, rb) || Type::isSubtype(rb, lb);
 }
 
 void Parser2::ForwardDeclaration()
@@ -2118,6 +2170,9 @@ Declaration*Parser2::addHelper(Type* t)
     decl->visi = Node::ReadWrite; // exported declarations may refer to helpers
     t->decl = decl;
     t->anonymous = true;
+    if( t->kind == Type::Interface )
+        foreach( Declaration* proc, t->subs )
+            proc->outer = decl;
     emitType(t);
     return decl;
 }
@@ -2308,7 +2363,7 @@ bool Parser2::checkUnaryOp(Expression* e)
 
     }else if( e->kind == Expression::Not )
     {
-        if( !e->getType()->isBoolean() )
+        if( e->getType() == 0 || !e->getType()->isBoolean() )
             return error(e->pos.d_row, e->pos.d_col, "unary '~' or 'NOT' not applicable to this type");
     }
     return true;
@@ -2344,10 +2399,17 @@ bool Parser2::checkRelOp(Expression* e)
         if( e->lhs->getType()->kind == Type::ConstEnum  && e->rhs->getType()->kind == Type::ConstEnum &&
                 e->lhs->getType() != e->rhs->getType() )
             return error(e->pos.d_row, e->pos.d_col, "cannot compare the elements of different enumeration types");
-    }else if((e->lhs->getType()->kind == Type::Proc && e->rhs->getType()->kind == Type::Proc && e->lhs->getType()->typebound == e->rhs->getType()->typebound) ||
+        if( e->lhs->getType()->kind == Type::Pointer && e->rhs->getType()->kind == Type::Pointer &&
+                !comparablePointers(e->lhs->getType(), e->rhs->getType()) )
+            return error(e->pos.d_row, e->pos.d_col,QString("cannot compare incompatible pointer types (^%1, ^%2)")
+                  .arg(e->lhs->getType()->getType()->getName()).arg(e->rhs->getType()->getType()->getName()));
+    }else if((e->lhs->getType()->kind == Type::Proc && e->rhs->getType()->kind == Type::Proc) ||
              (e->lhs->getType()->kind == Type::Proc && e->rhs->getType()->kind == Type::Nil) ||
              (e->lhs->getType()->kind == Type::Nil && e->rhs->getType()->kind == Type::Proc) )
     {
+        if( e->lhs->getType()->kind == Type::Proc && e->rhs->getType()->kind == Type::Proc &&
+                !equalTypes(e->lhs->getType(), e->rhs->getType()) )
+            return error(e->pos.d_row, e->pos.d_col, "cannot compare values of different procedure types");
         if( (e->lhs->getType()->typebound || e->rhs->getType()->typebound) && e->kind != Expression::Eq && e->kind != Expression::Neq )
             return error(e->pos.d_row, e->pos.d_col, "operation not supported for type-bound procedure types");
         if( e->lhs->getType()->typebound && e->rhs->getType()->kind == Type::Nil)
@@ -2360,6 +2422,9 @@ bool Parser2::checkRelOp(Expression* e)
     {
         if( e->kind != Expression::Eq && e->kind != Expression::Neq )
             return error(e->pos.d_row, e->pos.d_col, "operation not supported for interface types");
+        if( e->lhs->getType()->kind == Type::Interface && e->rhs->getType()->kind == Type::Interface &&
+                !sameType(e->lhs->getType(), e->rhs->getType()) )
+            return error(e->pos.d_row, e->pos.d_col, "cannot compare values of different interface types");
         if( e->lhs->getType()->kind == Type::Nil )
             e->lhs->val = 2; // double nil
         if( e->rhs->getType()->kind == Type::Nil )
@@ -4939,9 +5004,10 @@ Type* Parser2::InterfaceType() {
     rec->kind = Type::Interface;
     typeStack.push_back(rec);
     mdl->openScope(0);
-    while( FIRST_InterfaceProc(la.d_type) ) {
+    rec->owned = true; // the self params refer to the interface...
+    while( FIRST_InterfaceProc(la.d_type) )
         InterfaceProc(rec);
-    }
+    rec->owned = false; // ...but don't own it
     expect(Tok_END, false, "InterfaceType");
     rec->subs = toList(mdl->closeScope(true));
     typeStack.pop_back();

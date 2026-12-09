@@ -294,14 +294,17 @@ QStringList Backend::compileArm(Mil::AstModel& mdl, const QString& outPath, bool
 
 static QByteArray esp32LayoutSpec()
 {
-    return QByteArray(
-        "// ESP-IDF memory map: https://github.com/espressif/esp-idf/blob/master/components/esp_system/ld/esp32p4/memory.ld.in\n"
-        "// The SRAM limit is conservative; the usable range depends on ESP-IDF configuration.\n"
+    return QByteArray(        
+        // this is the version which was empirically found for the ESP32-P4 revision v1.0 (Olimex ESP32-P4-PC);
+        // for other revisions it may be too conservative or need adjusting via --layout;
+        // exclusions because of the L2 cache region, the unstable top, the stack between .bss and .data , and the 0x4FF7F000 – 0x4FF80000 scratch page;
+        // the safe areas depend on the silicon revision, because the L2 cache moved between revisions; on revision v1.x, both the bottom 128 KB and the top region are unusable.
         "entry _start\n"
         "memory IROM at 0x40010000 size 16M rx\n"
         "memory DROM follows IROM align 64K size 16M r\n"
-        "memory SRAM_LO at 0x4FF00000 size 0x60000 rw\n"
-        "memory SRAM_HI at 0x4FF60000 size 0x60000 rwx\n"
+        "memory SRAM_LO at 0x4FF20000 size 0x5D000 rw\n"    // .bss   4FF20000-4FF7D000
+        "memory SRAM_ST at 0x4FF7D000 size 0x2000 rwx\n"    // stack  4FF7D000-4FF7F000
+        "memory SRAM_HI at 0x4FF80000 size 0x2C000 rwx\n"   // .data  4FF80000-4FFAC000
         "place section \".vectab\" in IROM\n"
         "place section \".text.start\" in IROM\n"
         "place text in IROM\n"
@@ -311,7 +314,8 @@ static QByteArray esp32LayoutSpec()
         "place bss in SRAM_LO\n"
         "place data in SRAM_HI\n"
         "discard unwind\n"
-        "stack 16K in SRAM_HI\n");
+        "stack 8K in SRAM_ST\n"
+        );
 }
 
 static QByteArray baseLayoutSpec(quint64 base)

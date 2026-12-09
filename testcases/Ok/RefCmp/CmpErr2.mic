@@ -1,0 +1,18 @@
+module CmpErr2 [ level = 4 ]
+type
+  O0 = object end
+  P1 = procedure(): integer
+  M = proc(^)(): integer
+var
+  o0: ^O0; p1: P1; m: M; b: boolean
+
+proc O0.Get(): integer begin return 42 end Get
+proc Foo(): integer begin return 1 end Foo
+begin
+  // these are all compiler errors
+  b := p1 = m   // unbound vs bound, same signature
+  p1 := o0.Get  // unbound := method
+  m := Foo    // bound := procedure
+  m := p1
+  p1 := m
+end CmpErr2

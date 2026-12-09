@@ -1,0 +1,21 @@
+module Main [level = 2]
+
+type Point = record x, y: integer end
+
+procedure Point.equal*(other: ^Point): boolean
+begin 
+  return (self.x = other.x) & (self.y = other.y)
+end equal
+
+import s := Search(Point)
+
+var a: array 3 of Point
+    p: Point
+    
+begin
+  a[0].x := 1; a[0].y := 2
+  a[1].x := 3; a[1].y := 4
+  a[2].x := 5; a[2].y := 6
+  p.x := 3; p.y := 4
+  println(s.indexOf(@a, 3, @p))
+end Main

@@ -1,0 +1,22 @@
+module Pile(T; const CAP: uint32)
+
+import L := List(T, CAP)
+       S := Stack(L.List, 4)
+       
+procedure pushAll*(const a: ^[]T; n: integer)
+var w: L.List
+    i: integer
+begin
+    w.init()
+    for i := 0 to n-1 do w.appendEnd(a[i]) end
+    S.push(w)
+end pushAll
+
+procedure popLast*(): T
+var w: L.List
+begin
+    w := S.pop()
+    return w.removeEnd()
+end popLast
+
+end Pile

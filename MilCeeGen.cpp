@@ -327,10 +327,11 @@ void CeeGen::emitGuardedType(Declaration* d, bool copy)
     if( t && (t->kind == Type::Interface || (t->kind == Type::Proc && t->typebound)) )
     {
         const QByteArray typeName = qualident(d);
-        const char* secondField = t->kind == Type::Interface ? "vtab$" : "proc";
         hout << "static inline int " << typeName << "$eq$(" << typeName << " a, " << typeName
-             << " b) { return a.self == b.self && a." << secondField << " == b."
-             << secondField << "; }" << endl;
+             << " b) { return a.self == b.self";
+        if( t->kind == Type::Proc )
+            hout << " && a.proc == b.proc";
+        hout << "; }" << endl;
     }
     if( t && t->objectInit && t->isSOA() )
     {

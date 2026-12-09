@@ -195,6 +195,7 @@ public:
 
 protected:
     bool translateModule(Declaration* m);
+    void createVtables(Declaration* module);
     bool translateProcDecl(Declaration* proc);
     bool translateProcSlot(Procedure& proc);
     bool translateStat(Procedure& proc, Statement*& s);

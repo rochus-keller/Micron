@@ -174,6 +174,7 @@ namespace Mic {
         bool matchResultType(Type* lhs, Type* rhs) const;
         bool sameType(Type* lhs, Type* rhs) const;
         bool equalTypes(Type* lhs, Type* rhs) const;
+        bool comparablePointers(Type* lhs, Type* rhs);
         void ForwardDeclaration();
         Expression* maybeQualident(Symbol **s);
         Declaration* resolveQualident(Quali* = 0, bool allowUnresovedLocal = false);
@@ -206,6 +207,7 @@ namespace Mic {
         void checkPointerResolved(Type*);
         void replaceAll(Type* what, Type* by);
         void replaceAll(Declaration*,Type* what, Type* by);
+        void replaceAllInInstance(Declaration* import, Type* what, Type* by, QSet<Declaration*>& visited);
         Expression* createSelector(Declaration* field, Expression* prev, bool needsLvalue, const RowCol& pos, bool mark);
         Type* getGuardedType(Declaration* d);
 

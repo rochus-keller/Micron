@@ -1,0 +1,11 @@
+module Main
+
+import P := Pile(integer, 8)
+
+var a: array 3 of integer
+
+begin
+    a[0] := 1; a[1] := 2; a[2] := 42
+    P.pushAll(@a, 3)
+    println(P.popLast())
+end Main

@@ -2906,6 +2906,15 @@ int Renderer::emitOp(Procedure& proc, int pc)
         pushReg(R0);
         return 1;
 
+    case LL_ceq_ipp:
+        // Compare two interface references by their object pointer only (high word)
+        popRegPair(R2, R3); popRegPair(R0, R1);
+        em.cmp(R1, Operand2(R3));
+        em.mov_(EQ, false, R0, Operand2((quint32)1));
+        em.mov_(NE, false, R0, Operand2((quint32)0));
+        pushReg(R0);
+        return 1;
+
     // conv_TO_FROM: pop source, convert, push result
     // i1 (signed byte) from various types
     case LL_conv_i1_i4:
@@ -4085,10 +4094,11 @@ int Renderer::emitOp(Procedure& proc, int pc)
         // Virtual method dispatch: object pointer is on eval stack,
         // val is the vtable slot index.
         // Load vtable pointer from object, then load method from slot.
-        popReg(R0);                                    // R0 = object pointer
-        em.ldr_(AL, R1, MemOp(R0, 0));         // R1 = vtable pointer (at offset 0)
-        em.ldr_(AL, R0, MemOp(R1, (qint32)val * 4)); // R0 = method addr from vtable[slot]
-        pushReg(R0);
+        popReg(R1);                                    // R1 = object pointer
+        em.ldr_(AL, R2, MemOp(R1, 0));         // R2 = vtable pointer (at offset 0)
+        em.ldr_(AL, R0, MemOp(R2, (qint32)val * 4)); // R0 = method addr from vtable[slot]
+        // Push MethRef: R0 = method (low), R1 = obj (high)
+        pushRegPair(R0, R1);
         return 1;
     }
 

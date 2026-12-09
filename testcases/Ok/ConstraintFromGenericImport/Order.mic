@@ -1,0 +1,6 @@
+module Order(T) [level = 2]
+
+type Ordered* = interface 
+                  proc less(other: ^T): boolean 
+                end
+end Order

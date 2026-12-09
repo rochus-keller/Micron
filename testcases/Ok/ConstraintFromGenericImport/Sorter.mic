@@ -1,0 +1,17 @@
+module Sorter(T) [level = 2]
+
+import O := Order(T)
+
+where T: O.Ordered
+
+procedure sort*(a: ^[]T; n: integer)
+var i, j: integer; t: T
+begin
+  for i := 1 to n-1 do
+    t := a[i]; j := i
+    while (j > 0) & t.less(@a[j-1]) do a[j] := a[j-1]; dec(j) end
+    a[j] := t
+  end
+end sort
+
+end Sorter

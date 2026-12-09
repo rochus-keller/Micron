@@ -1,0 +1,10 @@
+module Printer(T) [level = 2]
+
+where T: interface proc write() end
+
+procedure writeTwice*(x: ^T)
+begin
+  x.write(); x.write()
+end writeTwice
+
+end Printer

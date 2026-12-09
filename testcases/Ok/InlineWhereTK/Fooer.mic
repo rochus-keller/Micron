@@ -1,0 +1,13 @@
+module Fooer(T, K) [level = 2]
+
+where T: interface
+           proc bar(): K
+           proc foo(y: K)
+         end
+         
+procedure roundTrip*(x: ^T)
+begin
+    x.foo(x.bar())
+end roundTrip
+
+end Fooer

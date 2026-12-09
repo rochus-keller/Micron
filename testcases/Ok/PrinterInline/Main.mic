@@ -1,0 +1,17 @@
+module Main [level = 2]
+
+type Star = record end
+
+procedure Star.write*()
+begin 
+  print("*")
+end write
+
+import p := Printer(Star)
+
+var s: Star
+
+begin
+  p.writeTwice(@s)
+  println("")
+end Main

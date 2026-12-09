@@ -1,0 +1,54 @@
+module Cmp1 [ level = 4 ]
+type
+  O0 = object end
+  O1 = object(O0) b: integer end
+  Q = object c: integer end
+  I = interface proc Get(): integer end
+  P1 = procedure(a: integer)
+  P2 = procedure
+  P3 = procedure(a: integer)
+  M = proc(^)(): integer
+var
+  o0: ^O0; o1: ^O1; q: ^Q; a: ^any
+  i: I
+  p1: P1; p2: P2; p3: P3; m: M
+
+proc O0.Get(): integer begin return 42 end Get
+proc Foo(a: integer) begin end Foo
+
+begin
+  i := nil; m := nil; p1 := nil; p2 := nil; p3 := nil; o1 := nil; a := nil
+  println(i = nil); println(i # nil); println(nil = i)
+  println(m = nil); println(m # nil); println(nil = m)
+  new(o0); i := o0; m := o0.Get
+  println(i = nil); println(i # nil)
+  println(m = nil); println(m # nil)
+  println(i.Get()); println(m())
+  // println(o0 = q) // unrelated pointers, compiler error
+  // println(p1 = p2) // different proc types, compiler error
+  println(p1 = p3) // equal proc types
+  println(o0 = o1) // extension
+  println(o0 = a) // any
+  println(o0 < o1) // ordering on pointers
+end Cmp1
+
+(* output:
+
+true
+false
+true
+true
+false
+true
+false
+true
+false
+true
+42
+42
+true
+false
+false
+false
+
+*)

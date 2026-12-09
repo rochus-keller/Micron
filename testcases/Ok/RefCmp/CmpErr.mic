@@ -1,0 +1,32 @@
+module CmpErr [ level = 4 ]
+type
+  O0 = object end
+  O1 = object(O0) b: integer end
+  Q = object c: integer end
+  R = record x: integer end
+  I = interface proc Get(): integer end
+  J = interface proc Get(): integer end
+  P1 = procedure(a: integer)
+  P2 = procedure
+  M = proc(^)(): integer
+  M2 = proc(^)(a: integer)
+var
+  o0: ^O0; o1: ^O1; q: ^Q; r: ^R; pi: ^integer
+  i: I; j: J
+  p1: P1; p2: P2; m: M; m2: M2
+  b: boolean
+
+proc O0.Get(): integer begin return 42 end Get
+begin
+  // these are all compiler errors
+  b := o0 = q  // unrelated objects
+  b := o0 = r  // object vs record
+  b := r = pi  // record vs integer
+  b := p1 = p2  // different signatures
+  b := m = m2  // different bound signatures
+  b := i = j  // different interfaces
+  b := i < j  // ordering on interfaces
+  b := m < m   // ordering on bound procs
+  b := o0 = p1  // pointer vs proc
+  b := i = o0  // interface vs pointer
+end CmpErr

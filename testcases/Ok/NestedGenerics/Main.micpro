@@ -1,0 +1,25 @@
+[General]
+Arguments=@ByteArray()
+BuildDir=
+BuiltInOakwood=false
+MainModule=@ByteArray()
+MainProc=@ByteArray()
+OakwoodScreen=false
+Options=@ByteArray()
+Suffixes=.mic, .mil, .mob
+WorkingDir=
+
+[Modules]
+1\AbsPath=Stack.mic
+1\RelPath=Stack.mic
+2\AbsPath=List.mic
+2\RelPath=List.mic
+3\AbsPath=Pile.mic
+3\RelPath=Pile.mic
+4\AbsPath=Main.mic
+4\RelPath=Main.mic
+size=4
+
+[Packages]
+1\Name=@ByteArray()
+size=1

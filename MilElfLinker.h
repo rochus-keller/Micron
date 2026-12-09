@@ -96,6 +96,7 @@ namespace Mil
             bool layoutStack;
             bool layoutHeap;
             bool synthetic;
+            int vectorsIndex;
         };
 
         struct RegionState {
@@ -144,6 +145,8 @@ namespace Mil
         bool placeLayoutSections();
         bool resolveSymbols();
         bool defineLayoutSymbols();
+        bool fillVectors();
+        bool resolveLayoutPosition(const QByteArray& reference, int position, quint64* value) const;
         bool allocateCommonSymbols();
         bool defineSymbol(const QByteArray& name, quint64 value, bool layoutSymbol = false);
         bool applyRelocations();

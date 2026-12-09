@@ -1,0 +1,21 @@
+module Main [level = 2]
+
+type Cell = record v: integer end
+
+procedure Cell.bar*(): integer
+begin 
+  return 41
+end bar
+
+procedure Cell.foo*(y: integer)
+begin 
+  println(y + 1)
+end foo
+
+import f := Fooer(Cell, integer)
+
+var c: Cell
+
+begin
+  f.roundTrip(@c)
+end Main

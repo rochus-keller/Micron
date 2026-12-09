@@ -3004,6 +3004,14 @@ int Renderer::emitOp(Procedure& proc, int pc)
         pushReg(T0);
         return 1;
 
+    case LL_ceq_ipp:
+        // Compare two interface references by their object pointer only (high word)
+        popRegPair(T4, T5); popRegPair(T0, T1);
+        em.xor_(T0, T1, T5);
+        em.seqz(T0, T0);
+        pushReg(T0);
+        return 1;
+
     case LL_conv_i1_i4:
         popReg(T0);
         em.slli(T0, T0, 24);
@@ -4335,17 +4343,17 @@ int Renderer::emitOp(Procedure& proc, int pc)
         return 1;
     }
     case LL_ldmeth: {
-        popReg(T0); // T0 = object pointer
-        em.lw(T1, T0, 0); // T1 = vtable pointer
+        popReg(T1); // T1 = object pointer
+        em.lw(T4, T1, 0); // T4 = vtable pointer
         qint32 slotOff = (qint32)(val * 4);
         if (slotOff >= -2048 && slotOff <= 2047)
-            em.lw(T0, T1, slotOff);
+            em.lw(T0, T4, slotOff);
         else {
             loadImm32(T3, val * 4);
-            em.add(T1, T1, T3);
-            em.lw(T0, T1, 0);
+            em.add(T4, T4, T3);
+            em.lw(T0, T4, 0);
         }
-        pushReg(T0);
+        pushRegPair(T0, T1);
         return 1;
     }
     case LL_ldmeth_iface: {
