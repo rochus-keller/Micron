@@ -408,24 +408,7 @@ QString Project2::getWorkingDir(bool resolved) const
     else if( !resolved )
         return d_workingDir;
     // else
-    QString wd = d_workingDir;
-    wd.replace("%PRODIR%", QFileInfo(d_filePath).dir().path() );
-    QString path;
-#ifdef Q_OS_MAC
-    QDir cur = QCoreApplication::applicationDirPath();
-    if( cur.path().endsWith("/Contents/MacOS") )
-    {
-        // we're in a bundle
-        cur.cdUp();
-        cur.cdUp();
-        cur.cdUp();
-    }
-    path = cur.path();
-#else
-    path = QCoreApplication::applicationDirPath();
-#endif
-    wd.replace("%APPDIR%", path );
-    return wd;
+    return resolve(d_workingDir);
 }
 
 void Project2::setWorkingDir(const QString& wd)
@@ -446,29 +429,29 @@ QString Project2::getBuildDir(bool resolved) const
     else if( !resolved )
         return d_buildDir;
     // else
-    QString bd = d_buildDir;
-    bd.replace("%PRODIR%", QFileInfo(d_filePath).dir().path() );
-    QString path;
-#ifdef Q_OS_MAC
-    QDir cur = QCoreApplication::applicationDirPath();
-    if( cur.path().endsWith("/Contents/MacOS") )
-    {
-        // we're in a bundle
-        cur.cdUp();
-        cur.cdUp();
-        cur.cdUp();
-    }
-    path = cur.path();
-#else
-    path = QCoreApplication::applicationDirPath();
-#endif
-    bd.replace("%APPDIR%", path );
-    return bd;
+    return resolve(d_buildDir);
 }
 
 void Project2::setBuildDir(const QString& bd)
 {
     d_buildDir = bd;
+    touch();
+}
+
+QString Project2::getRuntimeOverride(bool resolved) const
+{
+    if( d_runtimeOverride.isEmpty() )
+        return QString();
+    else if( !resolved )
+        return d_runtimeOverride;
+    // else
+    const QString path = resolve(d_runtimeOverride);
+    return QFileInfo(d_filePath).dir().absoluteFilePath(path);
+}
+
+void Project2::setRuntimeOverride(const QString & path)
+{
+    d_runtimeOverride = path;
     touch();
 }
 
@@ -496,7 +479,21 @@ quint32 Project2::getSloc() const
 
 bool Project2::parse()
 {
-    clear(false);
+    const QString runtime = getRuntimeOverride(true);
+    clear(false, runtime.isEmpty());
+    if( !runtime.isEmpty() )
+    {
+        if( !d_modMan.loadMil(runtime) )
+        {
+            errors << Error("Cannot load runtime override", RowCol(), runtime);
+            return false;
+        }
+        if( !d_modMan.getModel().findModuleByName(Token::getSymbol("MIC$")) )
+        {
+            errors << Error("Runtime must define module MIC$", RowCol(), runtime);
+            return false;
+        }
+    }
     QString configError;
     QHash<QByteArray,QByteArray> config;
     if( !PpLexer::parseConfig(d_options, config, configError) )
@@ -647,6 +644,15 @@ bool Project2::generateX86(const QString &outDir, QStringList& objFiles, bool in
          return false;
      objFiles = res;
      return true;
+}
+
+bool Project2::generateRV32(const QString &outDir, QStringList &objFiles, bool indirectMain)
+{
+    QStringList res = Mil::Backend::compileRv32(d_modMan.getModel(), outDir, d_dbg, indirectMain, false);
+    if( res.isEmpty() )
+        return false;
+    objFiles = res;
+    return true;
 }
 
 bool Project2::copyCResources(const QString &outDir, QStringList &cFiles, bool withInit, bool sdl)
@@ -1100,6 +1106,28 @@ QString Project2::writeC(const QString& where, const QString &what, const QStrin
     // qDebug() << what << a << b;
 }
 
+QString Project2::resolve(const QString &in) const
+{
+    QString res = in;
+    res.replace("%PRODIR%", QFileInfo(d_filePath).absolutePath() );
+    QString path;
+#ifdef Q_OS_MAC
+    QDir cur = QCoreApplication::applicationDirPath();
+    if( cur.path().endsWith("/Contents/MacOS") )
+    {
+        // we're in a bundle
+        cur.cdUp();
+        cur.cdUp();
+        cur.cdUp();
+    }
+    path = cur.path();
+#else
+    path = QCoreApplication::applicationDirPath();
+#endif
+    res.replace("%APPDIR%", path );
+    return res;
+}
+
 bool Project2::save()
 {
     if( d_filePath.isEmpty() )
@@ -1118,6 +1146,7 @@ bool Project2::save()
     out.setValue("MainProc", d_main.second );
     out.setValue("WorkingDir", d_workingDir );
     out.setValue("BuildDir", d_buildDir );
+    out.setValue("RuntimeOverride", d_runtimeOverride );
     out.setValue("Options", d_options.join(' ') );
     out.setValue("Arguments", d_args );
 
@@ -1186,6 +1215,7 @@ bool Project2::loadFrom(const QString& filePath)
     d_main.second = in.value("MainProc").toByteArray();
     d_workingDir = in.value("WorkingDir").toString();
     d_buildDir = in.value("BuildDir").toString();
+    d_runtimeOverride = in.value("RuntimeOverride").toString();
     const QByteArray options = in.value("Options").toByteArray();
     d_options = options.isEmpty() ? QByteArrayList() : options.split(' ');
     d_args = in.value("Arguments").toByteArray();

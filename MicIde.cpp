@@ -18,6 +18,8 @@
 */
 
 #include "MicIde.h"
+#include "MicDebugger.h"
+#include "MicRunner.h"
 #include "MicHighlighter.h"
 #include "MicAst.h"
 #include "MicLexer.h"
@@ -447,23 +449,23 @@ void messageHander(QtMsgType type, const QMessageLogContext& ctx, const QString&
 Ide::Ide(QWidget *parent)
     : QMainWindow(parent),d_lock(false),d_filesDirty(false),d_pushBackLock(false),
       d_lock2(false),d_lock3(false),d_lock4(false),d_debugging(false),d_mode(LineMode),
-      d_suspended(false),d_curRow(0),d_curCol(0),d_curThread(0),d_status(Idle),
+      d_curRow(0),d_curCol(0),d_status(Idle),
       d_breakOnExceptions(false),d_noWarnings(false),d_incremental(false)
 {
     s_this = this;
 
     d_pro = new Project2(this);
 
-    d_dbg = new Dap::DebuggerInt(this);
-    connect(d_dbg, SIGNAL(sigEvent(Dap::DebuggerEvent)), this, SLOT(onDbgEvent(Dap::DebuggerEvent)));
-    connect(d_dbg, SIGNAL(sigError(QString)), this, SLOT(onError(QString)) );
-    connect(d_dbg, SIGNAL(sigLog(QString)), this, SLOT(onConsole(QString)) );
+    d_debugger = new Debugger(this);
+    connect(d_debugger,SIGNAL(event(Dap::DebuggerEvent)),this,SLOT(onDbgEvent(Dap::DebuggerEvent)));
+    connect(d_debugger,SIGNAL(error(QString)),this,SLOT(onError(QString)));
+    connect(d_debugger,SIGNAL(log(QString)),this,SLOT(onConsole(QString)));
+    connect(d_debugger,SIGNAL(source(QString,int)),this,SLOT(onDebugSource(QString,int)));
+    connect(d_debugger,SIGNAL(clearMarkers()),this,SLOT(removePosMarkers()));
 
-    d_run = new QProcess(this);
-    d_run->setProcessChannelMode(QProcess::SeparateChannels);
-    connect(d_run, SIGNAL(readyReadStandardOutput()), this, SLOT(onReadyStdout()));
-    connect(d_run, SIGNAL(readyReadStandardError()), this, SLOT(onReadyStderr()));
-    connect(d_run, SIGNAL(finished(int,QProcess::ExitStatus)), this, SLOT(onFinished(int,QProcess::ExitStatus)));
+    d_runner = new Runner(d_debugger,this);
+    connect(d_runner,SIGNAL(output(QString,bool)),this,SLOT(onRunOutput(QString,bool)));
+    connect(d_runner,SIGNAL(finished(int,QProcess::ExitStatus)),this,SLOT(onFinished(int,QProcess::ExitStatus)));
 
 
     d_tab = new DocTab(this);
@@ -591,6 +593,8 @@ void Ide::logMessage(const QString& msg, LogLevel l, bool addNewLine)
 void Ide::closeEvent(QCloseEvent* event)
 {
     const bool ok = checkSaved( tr("Quit Application"));
+    if( ok )
+        d_runner->stop();
     event->setAccepted(ok);
 }
 
@@ -604,7 +608,7 @@ void Ide::createTerminal()
     dock->setWidget(d_term);
     addDockWidget( Qt::BottomDockWidgetArea, dock );
     new Gui::AutoShortcut( tr("CTRL+SHIFT+C"), this, d_term, SLOT(clear()) );
-    connect( d_dbg, SIGNAL(sigLog(QString)), dock, SLOT(show()) );
+    connect(d_debugger,SIGNAL(log(QString)),dock,SLOT(show()));
 }
 
 void Ide::createMods()
@@ -720,40 +724,12 @@ void Ide::createXref()
 
 void Ide::createStack()
 {
-    QDockWidget* dock = new QDockWidget( tr("Stack"), this );
-    dock->setVisible(false);
-    dock->setObjectName("Stack");
-    dock->setAllowedAreas( Qt::AllDockWidgetAreas );
-    dock->setFeatures( QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable );
-    d_stackView = new QTreeWidget(dock);
-    d_stackView->setHeaderHidden(true);
-    d_stackView->setAlternatingRowColors(true);
-    d_stackView->setColumnCount(4); // Level, Name, Pos, Mod
-    d_stackView->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    d_stackView->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    d_stackView->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    d_stackView->header()->setSectionResizeMode(3, QHeaderView::Stretch);
-    dock->setWidget(d_stackView);
-    addDockWidget( Qt::RightDockWidgetArea, dock );
-    connect( d_stackView, SIGNAL(itemDoubleClicked(QTreeWidgetItem*,int)),this,SLOT(onStackDblClicked(QTreeWidgetItem*,int)) );
+    d_debugger->createStack();
 }
 
 void Ide::createLocals()
 {
-    QDockWidget* dock = new QDockWidget( tr("Locals"), this );
-    dock->setVisible(false);
-    dock->setObjectName("Locals");
-    dock->setAllowedAreas( Qt::AllDockWidgetAreas );
-    dock->setFeatures( QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable );
-    d_localsView = new QTreeWidget(dock);
-    d_localsView->setHeaderHidden(true);
-    d_localsView->setAlternatingRowColors(true);
-    d_localsView->setColumnCount(2); // Name, Value
-    d_localsView->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    d_localsView->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    dock->setWidget(d_localsView);
-    addDockWidget( Qt::RightDockWidgetArea, dock );
-    connect( d_localsView, SIGNAL(itemExpanded(QTreeWidgetItem*)), this, SLOT(onLocalExpanded(QTreeWidgetItem*)));
+    d_debugger->createVariables();
 }
 
 void Ide::createModsMenu()
@@ -775,13 +751,17 @@ void Ide::createModsMenu()
     pop->addCommand( "Remove Import Path...", this, SLOT(onRemoveDir()) );
     pop->addSeparator();
     pop->addCommand( "Set Build Directory...", this, SLOT( onBuildDir() ) );
+    pop->addCommand( "Set Runtime Override...", this, SLOT(onSetROverride()));
     pop->addCommand( "Built-in Oakwood", this, SLOT(onOakwood()) );
     pop->addCommand( "Use Screen", this, SLOT(onScreen()) );
-    pop->addCommand( "Set Micron File System Root...", this, SLOT( onWorkingDir() ) );
     pop->addSeparator();
     pop->addCommand( "Check Syntax", this, SLOT(onParse()), tr("CTRL+T"), false );
+#if 0
     pop->addCommand( "Build (with glibc)", this, SLOT(onCompile()), tr("CTRL+B"), false );
     pop->addCommand( "Build (with musl)", this, SLOT(onCompile2()) );
+#else
+    pop->addCommand( "Build (RV32)", this, SLOT(onCompile()), tr("CTRL+B"), false );
+#endif
     pop->addCommand( "Set Command...", this, SLOT(onSetRunCommand()) );
     pop->addCommand( "Set Arguments...", this, SLOT(onSetArguments()) );
     pop->addSeparator();
@@ -861,15 +841,19 @@ void Ide::createMenuBar()
     pop->addCommand( "Remove Module...", this, SLOT(onRemoveFile()) );
     pop->addSeparator();
     pop->addCommand( "Set Build Directory...", this, SLOT( onBuildDir() ) );
+    pop->addCommand( "Set Runtime Override...", this, SLOT(onSetROverride()));
     pop->addCommand( "Built-in Oakwood", this, SLOT(onOakwood()) );
     pop->addCommand( "Use Screen", this, SLOT(onScreen()) );
     pop->addCommand( "Set Configuration Variables...", this, SLOT( onSetOptions()) );
-    pop->addCommand( "Set Micron File System Root...", this, SLOT( onWorkingDir() ) );
 
     pop = new Gui::AutoMenu( tr("Build && Run"), this );
     pop->addCommand( "Check Syntax", this, SLOT(onParse()), tr("CTRL+T"), false );
+#if 0
     pop->addCommand( "Build (with glibc)", this, SLOT(onCompile()), tr("CTRL+B"), false );
     pop->addCommand( "Build (with musl)", this, SLOT(onCompile2()));
+#else
+    pop->addCommand( "Build (RV32)", this, SLOT(onCompile()), tr("CTRL+B"), false );
+#endif
     pop->addCommand( "Suppress Warnings", this, SLOT(onNoWarnings()) );
     pop->addCommand( "Set Command...", this, SLOT(onSetRunCommand()) );
     pop->addCommand( "Set Arguments...", this, SLOT(onSetArguments()) );
@@ -901,6 +885,7 @@ void Ide::createMenuBar()
     pop->addCommand( "Step out", this, SLOT(onStepOut()), tr(OBN_STEPOUT_SC), false);
     pop->addCommand( "Break", this, SLOT(onBreak()), tr(OBN_BREAK_SC), false);
     pop->addCommand( "Continue", this, SLOT(onContinue()), tr(OBN_CONTINUE_SC), false);
+    pop->addCommand( "Restart debugger", this, SLOT(onRestartDebug()));
     pop->addCommand( "Abort", this, SLOT(onAbort()), tr(OBN_ABORT_SC), false);
 
     pop = new Gui::AutoMenu( tr("Window"), this );
@@ -945,8 +930,7 @@ void Ide::onRun()
 {
     ENABLED_IF( !d_pro->getFiles().isEmpty() && d_status == Idle );
 
-    if( run() && d_debugging )
-        d_suspended = false;
+    run();
 }
 
 void Ide::onInterpret()
@@ -1000,11 +984,7 @@ void Ide::onAbort()
 {
     ENABLED_IF(d_status == Running);
 
-    if( d_debugging )
-        d_dbg->close();
-    else
-        d_run->kill();
-    onFinished(0, QProcess::NormalExit);
+    d_runner->stop();
 }
 
 void Ide::onNewPro()
@@ -1215,99 +1195,16 @@ void Ide::onHierDblClicked(QTreeWidgetItem* item, int)
     d_lock4 = false;
 }
 
-void Ide::onStackDblClicked(QTreeWidgetItem* item, int)
+void Ide::onDebugSource(const QString& file, int line)
 {
-    if( item == 0 )
-        return;
-
-    const QString source = item->data(3,Qt::UserRole).toString();
-    const quint32 line = item->data(2,Qt::UserRole).toUInt();
-    if( !source.isEmpty() )
+    const int row = d_mode == LineMode || d_debugger->isVm() ? line : RowCol::unpackRow2(line);
+    const int col = d_mode == LineMode || d_debugger->isVm() ? 1 : RowCol::unpackCol2(line);
+    Editor* edit = showEditor(file,row,col,true,true);
+    if( edit )
     {
-        showEditor( source, RowCol::unpackRow2(line), RowCol::unpackCol2(line) );
+        edit->dbgRow = row - 1;
+        edit->dbgCol = col - 1;
     }
-    d_curLevel = item->data(0,Qt::UserRole).toInt();
-    fillLocals();
-}
-
-static inline QString toString( const QVariantList& v )
-{
-    QString res;
-    for( int i = 0; i < v.size(); i++ )
-    {
-        const QChar ch = v[i].toChar();
-        // if( ch.isNull() )
-        //    break;
-        res += ch;
-    }
-    return res;
-}
-
-static inline QByteArray escapeRecordName( QByteArray name )
-{
-    if( name.startsWith('#') )
-        return "<anonymous record>";
-    //else
-    name.replace('#','.');
-    return name;
-}
-
-static void setValue( QTreeWidgetItem* item, const QVariant& var, Dap::DebuggerInt* dbg )
-{
-    // TODO
-    {
-        int w = 2;
-        switch( int(var.type()) )
-        {
-        case QMetaType::QChar:
-            {
-                const QChar ch = var.toChar();
-                QString str;
-                if( ch.isPrint() )
-                    str = QString("'%1' ").arg(ch);
-                const quint32 code = ch.unicode();
-                str += QString("%1x %2").arg(code,2,16,QChar('0')).arg(code).toUpper();
-                item->setText(1,str);
-            }
-            break;
-        case QMetaType::Short:
-        case QMetaType::UShort:
-            w = 4;
-        case QMetaType::Char:
-        case QMetaType::SChar:
-        case QMetaType::UChar:
-            {
-                const int v = var.toInt();
-                const QChar ch(qAbs(v));
-                QString str;
-                str += QString("%1\t%2h").arg(v).arg(v,w,16,QChar('0'));
-                if( ch.isPrint() )
-                    str += QString(" '%1'").arg(ch);
-                item->setText(1,str);
-            }
-            break;
-        default:
-            item->setText(1,var.toString());
-            break;
-        }
-        item->setToolTip(1,item->text(1));
-    }
-}
-
-static void expand(QTreeWidgetItem* item, Dap::DebuggerInt* dbg)
-{
-    const QVariant var = item->data(1,Qt::UserRole);
-
-    // TODO
-
-}
-
-void Ide::onLocalExpanded(QTreeWidgetItem* item)
-{
-    if( item == 0 || item->childCount() > 0 )
-        return;
-
-    expand(item,d_dbg);
 }
 
 void Ide::onTabChanged()
@@ -1620,12 +1517,8 @@ void Ide::onEnableDebug()
 
 void Ide::onBreak()
 {
-    //ENABLED_IF(!d_suspended && d_mode == Running && d_debugging);
-
-    //d_dbg->addBreakpoint(0,0);
-    // we cannot support break yet because Mono might stop at a place where a step command leads to a VM crash.
-    //d_suspended = true;
-    //d_dbg->suspend();
+    ENABLED_IF(d_status == Running && d_runner->canPause() && !d_runner->suspended());
+    d_runner->pause();
 }
 
 bool Ide::checkSaved(const QString& title)
@@ -1687,13 +1580,18 @@ bool Ide::compile(bool useGnu, bool doGenerate )
     const QTime start = QTime::currentTime();
     d_status = Compiling;
     d_pro->setDbg(d_debugging);
-    const bool res = d_pro->parse(); // !all);
+    bool res = d_pro->parse(); // !all);
     d_status = Idle;
     qDebug() << "recompiled" << d_pro->getFiles().size() << "files with" << d_pro->getSloc() << "SLOC in"
              << start.msecsTo(QTime::currentTime()) << "[ms]";
     if( res && doGenerate )
     {
-       if( !generate(useGnu) )
+#if 0
+        res = generateX86(useGnu);
+#else
+        res = generateRV32();
+#endif
+        if( !res )
            QMessageBox::critical(this,tr("Compiler"),tr("There was an error when generating the project; "
                                                         "see Output window for more information"));
     }
@@ -1703,10 +1601,10 @@ bool Ide::compile(bool useGnu, bool doGenerate )
     fillHier(0);
     fillXref();
     onTabChanged();
-    return true;
+    return res;
 }
 
-bool Ide::generate(bool useGnu)
+bool Ide::generateX86(bool useGnu)
 {
     if( d_status != Idle )
         return false;
@@ -1819,43 +1717,119 @@ bool Ide::generate(bool useGnu)
     return true;
 }
 
-bool Ide::run()
+bool Ide::generateRV32()
 {
     if( d_status != Idle )
         return false;
 
-    const QString where = d_pro->getBuildDir(true);
-    const QString name = d_pro->getProjectPath().isEmpty()? QString("a.out"): QFileInfo(d_pro->getProjectPath()).baseName();
-    const QString what = QDir(where).absoluteFilePath(name);
-
-    if( !QFileInfo(what).isExecutable() )
+    const QString buildPath = d_pro->getBuildDir(true);
+    QDir buildDir(buildPath);
+    if( !buildDir.mkpath(buildPath) )
     {
-        onError("There is no application to run");
+        QMessageBox::critical(this, tr("Generating RV32"), tr("Cannot create build directory '%1'").arg(buildPath));
         return false;
     }
 
-    logMessage("\nStarting application...\n\n",SysInfo,false);
+    const QTime start = QTime::currentTime();
 
-#if 0
-    // TODO
-    d_eng->setEnv( "OBERON_FILE_SYSTEM_ROOT", d_pro->getWorkingDir(true) );
-#endif
+    QStringList objFiles;
+    d_pro->setDbg(d_debugging);
+    if( !d_pro->generateRV32(buildPath, objFiles, false) )
+        return false;
+    const QString name = d_pro->getProjectPath().isEmpty()? QString("a.out"): QFileInfo(d_pro->getProjectPath()).baseName();
 
-    QString args = QString::fromUtf8(d_pro->getArgs()).simplified();
-
-    if( d_debugging )
+    Mil::ElfLinker linker;
+    const QByteArray layout(
+        "entry _start\n"
+        "memory CODE at 0 size 2G rx\n"
+        "memory DATA follows CODE align 4K size 2G rw\n"
+        "place text in CODE at 0x20\n"
+        "place rodata in CODE\n"
+        "place init in CODE\n"
+        "place unwind in CODE\n"
+        "place data in DATA\n"
+        "place bss in DATA\n");
+    if( !linker.setLayoutSpec(layout) )
     {
-        QStringList argslist;
-        if( !args.isEmpty() )
-            argslist = args.split(' ');
-        d_dbg->open(what,argslist); // stop at entry doesn't work
-    }else
+        logMessage(linker.errorMessage(), LogError, true);
+        QMessageBox::critical(this, tr("Linking"), tr("There are linker errors, see log window"));
+        return false;
+    }
+    objFiles += d_pro->getLinkObjects();
+
+    // Add all compiler-generated object files
+    for( int i = 0; i < objFiles.size(); i++ )
     {
-        // doesn't work: d_run->setArguments(args);
-        d_run->start(what + " " + args);
+        if( !linker.addFile(objFiles[i]) )
+        {
+            QMessageBox::critical(this, tr("Linking"), tr("error adding object file %1: %2").arg(objFiles[i]).arg(linker.errorMessage()));
+            return false;
+        }
     }
 
+#if 0
+    if( d_pro->oakwoodScreen() && d_pro->useBuiltInOakwood() && !linker.addArchive(":/runtime/libscreen_linux_i386.a") )
+    {
+        QMessageBox::critical(this, tr("Linking"), tr("error adding libscreen: %1").arg(linker.errorMessage()));
+        return true;
+    }
+#endif
+
+    const QString exePath = QDir(buildPath).absoluteFilePath(name);
+    qDebug() << "#### linking" << exePath;
+    QFile::remove(exePath);
+    if( !linker.link(exePath) )
+    {
+        logMessage(linker.errorMessage(), LogError, true);
+        QMessageBox::critical(this, tr("Linking"), tr("There are linker errors, see log window"));
+        QFile::remove(exePath);
+        return false;
+    }
+
+    qDebug() << "generated and built in" << start.msecsTo(QTime::currentTime()) << "[ms]";
+
+    return true;
+}
+
+bool Ide::run(bool stopAtEntry)
+{
+    return runRV32(stopAtEntry); // TODO: allow to switch targets: runX86(stopAtEntry)
+}
+
+bool Ide::runX86(bool stopAtEntry)
+{
+    if( d_status != Idle )
+        return false;
     d_status = Running;
+    logMessage("\nStarting application...\n\n",SysInfo,false);
+    if( !d_runner->start(d_pro,Runner::X86,d_debugging,stopAtEntry) )
+    {
+        d_status = Idle;
+        return false;
+    }
+    return true;
+}
+
+bool Ide::runRV32(bool stopAtEntry)
+{
+    if( d_status != Idle )
+        return false;
+    d_status = Running;
+    logMessage("\nStarting application...\n\n",SysInfo,false);
+    if( !d_runner->start(d_pro,Runner::RV32,d_debugging,stopAtEntry) )
+    {
+        d_status = Idle;
+        return false;
+    }
+    if( d_debugging )
+    {
+        foreach( const Project2::FileRef& file, d_pro->getFiles() )
+            if( file->d_mod )
+                foreach( quint32 line, d_breakPoints.value(file->d_mod->name) )
+                    updateBreakpoint(file->d_mod,line,true);
+        if( !stopAtEntry )
+            d_runner->resume();
+    }
     return true;
 }
 
@@ -2008,8 +1982,12 @@ void Ide::createModsMenu(Ide::Editor* edit)
     Gui::AutoMenu* pop = new Gui::AutoMenu( edit, true );
     pop->addCommand( "Save", this, SLOT(onSaveFile()), tr("CTRL+S"), false );
     pop->addSeparator();
+#if 0
     pop->addCommand( "Build (with glibc)", this, SLOT(onCompile()), tr("CTRL+B"), false );
     pop->addCommand( "Build (with musl)", this, SLOT(onCompile2()) );
+#else
+    pop->addCommand( "Build (RV32)", this, SLOT(onCompile()), tr("CTRL+B"), false );
+#endif
     pop->addCommand( "Export MIL...", this, SLOT(onExportMil()) );
     //pop->addCommand( "Export ECMA-335 CIL...", this, SLOT(onExportCil()) );
     //pop->addCommand( "Export LLVM IR...", this, SLOT(onExportLlvm()) );
@@ -2059,6 +2037,7 @@ void Ide::addDebugMenu(Gui::AutoMenu* pop)
     sub->addCommand( "Step out", this, SLOT(onStepOut()), tr(OBN_STEPOUT_SC), false);
     sub->addCommand( "Break", this, SLOT(onBreak()), tr(OBN_BREAK_SC), false);
     sub->addCommand( "Continue", this, SLOT(onContinue()), tr(OBN_CONTINUE_SC), false);
+    sub->addCommand( "Restart debugger", this, SLOT(onRestartDebug()));
     sub->addCommand( "Abort", this, SLOT(onAbort()), tr(OBN_ABORT_SC), false);
 
 }
@@ -2329,76 +2308,6 @@ void Ide::onSearchSym()
     fillXref(&s, module);
 }
 
-void Ide::fillStack()
-{
-    d_stackView->clear();
-
-    d_stack = d_dbg->getStack(d_curThread);
-    d_curLevel = -1;
-    if( !d_stack.isEmpty() )
-    {
-        d_curLevel = 0;
-        bool opened = false;
-        d_scopes = QVector<Declaration*>(d_stack.size());
-        for( int level = 0; level < d_stack.size(); level++ )
-        {
-            Declaration* scope = 0;
-
-            // TODO: find and set scope
-
-            // Level, Name, Pos, Mod
-            QTreeWidgetItem* item = new QTreeWidgetItem(d_stackView);
-            item->setText(0,QString::number(level));
-            item->setData(0,Qt::UserRole,level);
-            item->setText(1,d_stack[level].function);
-            item->setText(2,QString("%1").arg(d_stack[level].line));
-            item->setData(2, Qt::UserRole, d_stack[level].line );
-            item->setToolTip(2, d_stack[level].file );
-            item->setData(3, Qt::UserRole, d_stack[level].file );
-
-            if( !opened && !d_stack[level].file.isEmpty() )
-            {
-                Editor* edit = showEditor(d_stack[level].file, d_stack[level].line, 1, true );
-                if( d_mode != LineMode && edit )
-                {
-                    d_lock = true;
-                    edit->dbgRow = d_stack[level].line - 1;
-                    edit->dbgCol = 0;
-                    edit->setCursorPosition( edit->dbgRow, edit->dbgCol, true );
-                    edit->setPositionMarker(edit->dbgRow);
-                    d_lock = false;
-                }
-                opened = true;
-            }
-        }
-    }else
-        qWarning() << "stack is empty";
-
-    fillLocals();
-
-    d_stackView->parentWidget()->show();
-}
-
-void Ide::fillLocals()
-{
-    d_localsView->clear();
-
-    if( d_curLevel < d_stack.size() )
-    {
-        QList<Dap::Variable> vars = d_dbg->getVariables(d_stack[d_curLevel].id);
-
-        for( int i = 0; i < vars.size(); i++ )
-        {
-            QTreeWidgetItem* item = new QTreeWidgetItem(d_localsView);
-            item->setText(0, vars[i].name);
-            item->setText(1, vars[i].value);
-            item->setToolTip(1, vars[i].type);
-        }
-    }
-
-    d_localsView->parentWidget()->show();
-}
-
 static inline Type* derefed( Type* type )
 {
     return type;
@@ -2448,6 +2357,19 @@ void Ide::onShowDepOrder()
 
     QInputDialog::getMultiLineText(this, tr("Module Dependency Order"), QString(), buf);
 
+}
+
+void Ide::onSetROverride()
+{
+    ENABLED_IF(true);
+
+    bool ok;
+    const QString res = QInputDialog::getText(this,tr("Set Runtime Override"),
+                                              tr("Enter file name or path (supports %PRODIR% and %APPDIR%):"), QLineEdit::Normal,
+                                              d_pro->getRuntimeOverride(false), &ok );
+    if( !ok )
+        return;
+    d_pro->setRuntimeOverride(res);
 }
 
 static void fillModItems(QTreeWidgetItem* item, Declaration* n, Declaration* p, Type* r,
@@ -2815,7 +2737,16 @@ void Ide::onToggleBreakPt()
     const bool on = edit->toggleBreakPoint(&line);
     Project2::File* fm = d_pro->findFile(edit->getPath());
     if( fm == 0 || fm->d_mod == 0 )
+    {
+        if( d_debugger->isVm() && d_debugger->active()->isOpen() )
+        {
+            if( on )
+                d_debugger->active()->addBreakpoint(edit->getPath(),line + 1);
+            else
+                d_debugger->active()->removeBreakpoint(edit->getPath(),line + 1);
+        }
         return;
+    }
     if( on )
         d_breakPoints[fm->d_mod->name].insert(line + 1);
     else
@@ -2827,65 +2758,52 @@ void Ide::onToggleBreakPt()
 
 void Ide::onStepIn()
 {
-    ENABLED_IF((!d_pro->getFiles().isEmpty() && d_status == Idle) || (d_suspended && d_debugging));
-    if( d_suspended && d_debugging )
-        d_dbg->stepIn(d_curThread);
+    ENABLED_IF((!d_pro->getFiles().isEmpty() && d_status == Idle) || (d_debugger->suspended() && d_debugging));
+    if( d_debugger->suspended() && d_debugging )
+        d_debugger->stepIn();
     else
     {
         d_debugging = true;
-        if( run() )
-            d_suspended = true;
+        run(true);
     }
 }
 
 void Ide::onStepOver()
 {
-    ENABLED_IF((!d_pro->getFiles().isEmpty() && d_status == Idle) || (d_suspended && d_debugging));
-    if( d_suspended && d_debugging )
-        d_dbg->stepOver(d_curThread);
+    ENABLED_IF((!d_pro->getFiles().isEmpty() && d_status == Idle) || (d_debugger->suspended() && d_debugging));
+    if( d_debugger->suspended() && d_debugging )
+        d_debugger->stepOver();
     else
     {
         d_debugging = true;
-        if( run() )
-            d_suspended = true;
+        run(true);
     }
 }
 
 void Ide::onStepOut()
 {
-    ENABLED_IF(d_suspended && d_debugging);
-    d_dbg->stepOut(d_curThread);
+    ENABLED_IF(d_debugger->suspended() && d_debugging);
+    d_debugger->stepOut();
 }
 
 void Ide::onContinue()
 {
-    ENABLED_IF( (!d_pro->getFiles().isEmpty() && d_status == Idle) || (d_suspended && d_debugging) );
+    ENABLED_IF( (!d_pro->getFiles().isEmpty() && d_status == Idle) ||
+                (d_status == Running && d_runner->suspended()) );
 
-    if( d_suspended && d_debugging )
-    {
-        d_dbg->resume();
-        removePosMarkers();
-        d_stackView->clear();
-        d_localsView->clear();
-    }else
+    if( d_status == Running && d_runner->suspended() )
+        d_runner->resume();
+    else
     {
         d_debugging = true;
-        if( run() )
-            d_suspended = false;
+        run();
     }
 }
 
-void Ide::onWorkingDir()
+void Ide::onRestartDebug()
 {
-    ENABLED_IF(true);
-
-    bool ok;
-    const QString res = QInputDialog::getText(this,tr("Micron File System Root"),
-                                              tr("Enter Path (supports %PRODIR% and %APPDIR%):"), QLineEdit::Normal,
-                                              d_pro->getWorkingDir(), &ok );
-    if( !ok )
-        return;
-    d_pro->setWorkingDir(res);
+    ENABLED_IF(d_status == Running && d_debugging && d_debugger->canRestart());
+    d_debugger->restart();
 }
 
 void Ide::onBuildDir()
@@ -2920,9 +2838,7 @@ void Ide::clear()
     d_mod->clear();
     d_hier->clear();
     d_modIdx.clear();
-    d_stackView->clear();
-    d_scopes.clear();
-    d_localsView->clear();
+    d_debugger->clear();
     d_xrefTitle->clear();
     d_modTitle->clear();
     d_hierTitle->clear();
@@ -2933,9 +2849,9 @@ void Ide::clear()
 bool Ide::updateBreakpoint(Declaration *m, quint32 line, bool add)
 {
     if( add )
-        d_dbg->addBreakpoint(m->data.value<ModuleData>().source, line);
+        d_debugger->active()->addBreakpoint(m->data.value<ModuleData>().source, line);
     else
-        d_dbg->removeBreakpoint(m->data.value<ModuleData>().source, line);
+        d_debugger->active()->removeBreakpoint(m->data.value<ModuleData>().source, line);
     return true;
 }
 
@@ -3018,45 +2934,25 @@ void Ide::onFinished(int exitCode, QProcess::ExitStatus status)
             logMessage(tr("\nThe application crashed\n\n"),LogError,false);
         else
             logMessage(tr("\nThe application finished with code %1\n\n").arg(exitCode),SysInfo,false);
-        if( d_debugging )
-            d_dbg->close();
         d_status = Idle;
         removePosMarkers();
-        d_localsView->clear();
-        d_stackView->clear();
+        d_debugger->clear();
     }
-    d_suspended = false;
     d_status = Idle;
 }
 
 void Ide::onDbgEvent(const Dap::DebuggerEvent& e)
 {
+    if( sender() != d_debugger )
+        return;
     switch( e.kind )
     {
     case Dap::DebuggerEvent::Initialized:
-        d_curThread = e.threadId;
-        d_status = Running;
-        break;
     case Dap::DebuggerEvent::Stopped:
-        d_curThread = e.threadId;
-        d_status = Running;
-        if( e.reason == "step" || e.reason == "breakpoint" )
-        {
-            d_suspended = true;
-            fillStack();
-        }else if( e.reason == "exception" )
-        {
-            onFinished(0, QProcess::CrashExit);
-        }
-        break;
     case Dap::DebuggerEvent::Continued:
-        d_curThread = e.threadId;
         d_status = Running;
-        d_suspended = false;
         break;
-    case Dap::DebuggerEvent::Exited:
-        d_curThread = e.threadId;
-        onFinished(e.reason.toInt(), QProcess::NormalExit);
+    default:
         break;
     }
 }
@@ -3070,7 +2966,7 @@ void Ide::onRemoveAllBreakpoints()
         Editor* e = static_cast<Editor*>( d_tab->widget(i) );
         e->clearBreakPoints();
     }
-    d_dbg->clearAllBreakpoints();
+    d_debugger->active()->clearAllBreakpoints();
 }
 
 void Ide::onBreakOnExceptions()
@@ -3186,14 +3082,9 @@ void Ide::onIncremental()
     d_incremental = !d_incremental;
 }
 
-void Ide::onReadyStdout()
+void Ide::onRunOutput(const QString& text, bool error)
 {
-    logMessage(d_run->readAllStandardOutput(), LogInfo, false );
-}
-
-void Ide::onReadyStderr()
-{
-    logMessage(d_run->readAllStandardError(), LogError, false );
+    logMessage(text,error ? LogError : LogInfo,false);
 }
 
 int main(int argc, char *argv[])

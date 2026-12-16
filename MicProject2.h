@@ -108,9 +108,12 @@ namespace Mic
         void setOakwoodScreen(bool);
         bool oakwoodScreen() const { return d_useOakwoodScreen; }
         QString getWorkingDir(bool resolved = false) const;
+        QString resolve(const QString& in) const;
         void setWorkingDir( const QString& );
         QString getBuildDir(bool resolved = false) const;
         void setBuildDir( const QString& );
+        QString getRuntimeOverride(bool resolved = false) const;
+        void setRuntimeOverride( const QString& );
         QByteArrayList getOptions() const { return d_options; }
         void setOptions( const QByteArrayList& );
         QByteArray getArgs() const { return d_args; }
@@ -128,6 +131,7 @@ namespace Mic
         bool generateC(const QString& outDir);
         bool generateMil(const QString& outDir);
         bool generateX86(const QString& outDir, QStringList &objFiles, bool indirectMain);
+        bool generateRV32(const QString& outDir, QStringList &objFiles, bool indirectMain);
         bool copyCResources(const QString& outDir, QStringList& cFiles, bool withInit = true, bool sdl = false);
 
         bool interpret(const QString &outDir = QString());
@@ -221,7 +225,7 @@ namespace Mic
         QStringList d_suffixes;
         QByteArrayList d_options;
         QByteArray d_args;
-        QString d_workingDir, d_buildDir;
+        QString d_workingDir, d_buildDir, d_runtimeOverride;
         ModProc d_main;
         qint16 d_depth;
         quint32 d_sloc;

@@ -30,6 +30,8 @@ INCLUDEPATH += ..
 SOURCES +=  MicProject2.cpp \
     MicHighlighter.cpp \
     MicIde.cpp \
+    MicDebugger.cpp \
+    MicRunner.cpp \
     ../GuiTools/CodeEditor.cpp \
     ../GuiTools/DocSelector.cpp \
     ../GuiTools/DocTabWidget.cpp
@@ -37,6 +39,8 @@ SOURCES +=  MicProject2.cpp \
 HEADERS  += MicProject2.h \
     MicHighlighter.h \
     MicIde.h \
+    MicDebugger.h \
+    MicRunner.h \
     ../GuiTools/CodeEditor.h \
     ../GuiTools/DocSelector.h \
     ../GuiTools/DocTabWidget.h \
@@ -78,6 +82,7 @@ include( MicParser.pri )
 include( MilParser2.pri )
 include( ../GuiTools/Menu.pri )
 include( ../LeanDap/LeanDapInt.pri )
+include( ../MicronEngine/Engine.pri )
 
 CONFIG(debug, debug|release) {
         DEFINES += _DEBUG

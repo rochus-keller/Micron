@@ -23,7 +23,7 @@
 // adopted from Oberon+ project
 
 #include <QMainWindow>
-#include <LeanDap/DapDebuggerInt.h>
+#include <LeanDap/DapDebuggerBase.h>
 #include <QProcess>
 
 class QTreeWidget;
@@ -39,6 +39,8 @@ class AutoMenu;
 namespace Mic
 {
     class Project2;
+    class Debugger;
+    class Runner;
     class Declaration;
     class Type;
     class Symbol;
@@ -82,8 +84,11 @@ namespace Mic
         void closeEvent(QCloseEvent* event);
         bool checkSaved( const QString& title );
         bool compile(bool useGnu = true, bool doGenerate = false);
-        bool generate(bool useGnu);
-        bool run();
+        bool generateX86(bool useGnu);
+        bool generateRV32();
+        bool run(bool stopAtEntry = false);
+        bool runX86(bool stopAtEntry = false);
+        bool runRV32(bool stopAtEntry = false);
         void fillMods();
         void showDocument( const QString& filePath );
         void addTopCommands(Gui::AutoMenu * pop);
@@ -94,12 +99,8 @@ namespace Mic
         void addDebugMenu(Gui::AutoMenu * pop);
         void fillXref();
         QTreeWidgetItem *fillXref(Symbol* hit, Declaration *module);
-        void fillStack();
-        void fillLocals();
-        void printLocalVal( QTreeWidgetItem* item, Type* type, int depth );
         void fillModule(Declaration*);
         void fillHier(Declaration*);
-        void removePosMarkers();
         void pushLocation( const Location& );
         void clear();
         bool updateBreakpoint(Declaration*, quint32 line, bool add );
@@ -129,8 +130,6 @@ namespace Mic
         void onModsDblClicked(QTreeWidgetItem*,int);
         void onModDblClicked(QTreeWidgetItem*,int);
         void onHierDblClicked(QTreeWidgetItem*,int);
-        void onStackDblClicked(QTreeWidgetItem*,int);
-        void onLocalExpanded(QTreeWidgetItem*);
         void onTabChanged();
         void onTabClosing(int);
         void onEditorChanged();
@@ -155,7 +154,7 @@ namespace Mic
         void onStepOver();
         void onStepOut();
         void onContinue();
-        void onWorkingDir();
+        void onRestartDebug();
         void onBuildDir();
         void onAbout();
         void onQt();
@@ -164,6 +163,8 @@ namespace Mic
         void onError( const QString& );
         void onFinished(int exitCode, QProcess::ExitStatus);
         void onDbgEvent( const Dap::DebuggerEvent& );
+        void onDebugSource(const QString& file, int line);
+        void removePosMarkers();
         void onRemoveAllBreakpoints();
         void onBreakOnExceptions();
         void onRowColMode();
@@ -173,24 +174,22 @@ namespace Mic
         void onNoWarnings();
         void onConvertAllToUtf8();
         void onIncremental();
-        void onReadyStdout();
-        void onReadyStderr();
+        void onRunOutput(const QString& text, bool error);
         void onSearchSym();
         void onShowDepOrder();
+        void onSetROverride();
+
     private:
         class DocTab;
         DocTab* d_tab;
-        Dap::DebuggerInt* d_dbg;
-        QProcess* d_run;
+        Debugger* d_debugger;
+        Runner* d_runner;
         Project2* d_pro;
         QTextBrowser* d_term;
         QTreeWidget* d_mods;
         QTreeWidget* d_mod;
         QTreeWidget* d_hier;
         QHash<Declaration*,QTreeWidgetItem*> d_modIdx;
-        QTreeWidget* d_stackView;
-        QVector<Declaration*> d_scopes;
-        QTreeWidget* d_localsView;
         QLabel* d_xrefTitle;
         QLabel* d_modTitle;
         QLabel* d_hierTitle;
@@ -204,17 +203,13 @@ namespace Mic
         bool d_filesDirty;
         bool d_pushBackLock;
         bool d_debugging;
-        bool d_suspended; // we are in debugger but code is suspended
         bool d_breakOnExceptions;
         bool d_noWarnings;
         bool d_incremental;
-        quint32 d_curThread;
         enum Status { Idle, Compiling, Generating, Running };
         Status d_status;
-        QList<Dap::Frame> d_stack;
         qint32 d_curRow;
         qint16 d_curCol;
-        quint8 d_curLevel;
         QHash<QByteArray, QSet<quint32> > d_breakPoints; // module name -> line number
     };
 }

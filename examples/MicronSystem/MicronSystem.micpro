@@ -1,11 +1,12 @@
 [General]
-Arguments=@ByteArray()
+Arguments=@ByteArray(--disk %PRODIR%/Versteck/disk.img)
 BuildDir=
 BuiltInOakwood=false
 MainModule=@ByteArray()
 MainProc=@ByteArray()
 OakwoodScreen=false
 Options=@ByteArray()
+RuntimeOverride=%PRODIR%/MIC+.mil
 Suffixes=.mic, .mil, .mob
 WorkingDir=
 
