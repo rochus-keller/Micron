@@ -46,6 +46,7 @@
 #include <QVBoxLayout>
 #include <QDesktopWidget>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QTextBrowser>
 #include <QProcess>
 #include <QTreeWidget>
@@ -66,6 +67,7 @@ using namespace Mic;
 #define OBN_STEPOUT_SC "CTRL+SHIFT+T"
 #define OBN_ENDBG_SC "F4"
 #define OBN_TOGBP_SC "F8"
+#define OBN_INPUT_SC "ALT+Return"
 #define OBN_GOBACK_SC "ALT+CTRL+Left"
 #define OBN_GOFWD_SC "ALT+CTRL+Right"
 #define OBN_NEXTDOC_SC "ALT+TAB"
@@ -79,6 +81,7 @@ using namespace Mic;
 #define OBN_STEPOUT_SC "SHIFT+F11"
 #define OBN_ENDBG_SC "F8"
 #define OBN_TOGBP_SC "F9"
+#define OBN_INPUT_SC "ALT+Return"
 #define OBN_GOBACK_SC "ALT+Left"
 #define OBN_GOFWD_SC "ALT+Right"
 #define OBN_NEXTDOC_SC "CTRL+TAB"
@@ -786,6 +789,7 @@ void Ide::createModsMenu()
     new Gui::AutoShortcut( tr(OBN_GOFWD_SC), this, this, SLOT(handleGoForward()) );
     new Gui::AutoShortcut( tr(OBN_TOGBP_SC), this, this, SLOT(onToggleBreakPt()) );
     new Gui::AutoShortcut( tr(OBN_ENDBG_SC), this, this, SLOT(onEnableDebug()) );
+    new Gui::AutoShortcut( tr(OBN_INPUT_SC), this, this, SLOT(onSendInput()) );
     new Gui::AutoShortcut( tr(OBN_BREAK_SC), this, this, SLOT(onBreak()) );
     new Gui::AutoShortcut( tr(OBN_ABORT_SC), this, this, SLOT(onAbort()) );
     new Gui::AutoShortcut( tr(OBN_CONTINUE_SC), this, this, SLOT(onContinue()) );
@@ -872,6 +876,8 @@ void Ide::createMenuBar()
 #endif
     pop->addCommand( "Run natively", this, SLOT(onRun()), tr("CTRL+R"), false );
 
+    pop->addCommand( "Send keys to runtime...", this, SLOT(onSendInput()), tr(OBN_INPUT_SC), false );
+
     pop = new Gui::AutoMenu( tr("Debug"), this );
     pop->addCommand( "Enable debugging", this, SLOT(onEnableDebug()),tr(OBN_ENDBG_SC), false );
     pop->addCommand( "Row/column mode", this, SLOT(onRowColMode()) );
@@ -933,9 +939,21 @@ void Ide::onRun()
     run();
 }
 
+void Ide::onSendInput()
+{
+    ENABLED_IF(d_runner->canSendInput());
+
+    bool ok = false;
+    const QString text = QInputDialog::getText(this,tr("Send Keys to Runtime"),
+                                              tr("Text (no Enter added):"),QLineEdit::Normal,QString(),&ok);
+    if( ok )
+        d_runner->sendText(text);
+}
+
 void Ide::onInterpret()
 {
-    ENABLED_IF( !d_pro->getFiles().isEmpty() && d_status == Idle );
+    ENABLED_IF( !d_pro->getFiles().isEmpty() && d_status == Idle && d_pro->getRuntimeOverride().isEmpty() );
+    // we cannot run projects bringing along their own runtime
 
     logMessage("\nStarting application...\n\n",SysInfo,false);
     QElapsedTimer t;
@@ -946,14 +964,14 @@ void Ide::onInterpret()
 
 void Ide::onInterpret2()
 {
+#ifdef _MIC_HAVE_LUAJIT_
     ENABLED_IF( !d_pro->getFiles().isEmpty() && d_status == Idle );
     logMessage("\nStarting application...\n\n",SysInfo,false);
     QElapsedTimer t;
     t.start();
-#ifdef _MIC_HAVE_LUAJIT_
     d_pro->interpret2();
+    logMessage(QString("\nApplication end after %1 [ms]...\n\n").arg(t.elapsed()),SysInfo,false);
 #endif
-    logMessage(QString("\nApplication ende after %1 [ms]...\n\n").arg(t.elapsed()),SysInfo,false);
 }
 
 void Ide::onExportLl()

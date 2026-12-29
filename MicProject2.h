@@ -177,8 +177,7 @@ namespace Mic
 
         QByteArray moduleSuffix( const Mic::MetaActualList& ma )
         {
-            // TODO: this is an intermediate solution assuming everything is built from sources in full everytime.
-            return "$" + QByteArray::number(d_modules.size());
+            return Mic::Import::suffixOf(ma);
         }
 
         Declaration* loadModule( const Import& imp );

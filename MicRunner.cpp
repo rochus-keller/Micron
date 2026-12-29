@@ -45,6 +45,76 @@ bool Runner::suspended() const
     return d_active && (d_debug ? d_debugger->suspended() : d_suspended);
 }
 
+bool Runner::sendText(const QString& text)
+{
+    if( !canSendInput() )
+        return false;
+    if( text.size() > 128 )
+    {
+        emit output(tr("Send at most 128 characters at a time\n"),true);
+        return false;
+    }
+
+    static const quint8 letters[] = {0x1c,0x32,0x21,0x23,0x24,0x2b,0x34,0x33,0x43,0x3b,0x42,0x4b,0x3a,
+        0x31,0x44,0x4d,0x15,0x2d,0x1b,0x2c,0x3c,0x2a,0x1d,0x22,0x35,0x1a};
+    static const QByteArray plain("`1234567890-=[]\\;',./");
+    static const QByteArray shifted("~!@#$%^&*()_+{}|:\"<>?");
+    static const quint8 codes[] = {0x0e,0x16,0x1e,0x26,0x25,0x2e,0x36,0x3d,0x3e,0x46,0x45,
+        0x4e,0x55,0x54,0x5b,0x5d,0x4c,0x52,0x41,0x49,0x4a};
+    QByteArray bytes;
+    for( int i = 0; i < text.size(); i++ )
+    {
+        const ushort ch = text[i].unicode();
+        int code = 0;
+        bool shift = false;
+        if( ch >= 'a' && ch <= 'z' )
+            code = letters[ch - 'a'];
+        else if( ch >= 'A' && ch <= 'Z' )
+        {
+            code = letters[ch - 'A'];
+            shift = true;
+        }else if( ch < 128 )
+        {
+            int pos = plain.indexOf(char(ch));
+            if( pos < 0 )
+            {
+                pos = shifted.indexOf(char(ch));
+                shift = pos >= 0;
+            }
+            if( pos >= 0 )
+                code = codes[pos];
+            else
+                switch( ch )
+                {
+                case ' ': code = 0x29; break;
+                case '\t': code = 0x0d; break;
+                case '\r':
+                case '\n': code = 0x5a; break;
+                case '\b': code = 0x66; break;
+                case 27: code = 0x76; break;
+                }
+        }
+        if( code == 0 )
+        {
+            emit output(tr("Input supports ASCII text, Tab, Enter, Backspace and Escape\n"),true);
+            return false;
+        }
+        if( shift )
+            bytes.append(char(0x12));
+        bytes.append(char(code));
+        bytes.append(char(0xf0));
+        bytes.append(char(code));
+        if( shift )
+        {
+            bytes.append(char(0xf0));
+            bytes.append(char(0x12));
+        }
+    }
+    for( int i = 0; i < bytes.size(); i++ )
+        emit d_debugger->vm()->keySent(quint8(bytes[i]));
+    return true;
+}
+
 bool Runner::start(Project2* project, Target target, bool debug, bool stopAtEntry)
 {
     if( d_active )

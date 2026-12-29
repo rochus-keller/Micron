@@ -149,6 +149,24 @@ quint32 Renderer::getOrEmitVtable(int vtableIdx)
     Type* vtType = vt->type ? vt->type->deref() : 0;
     const bool isInterface = vtType && vtType->kind == Type::Interface;
 
+    // Collect slot -> method decl by scanning each declaring module for bound procs whose receiver is the type decl
+    QMap<int, Declaration*> slotDecls;
+    for (Type* t = vtType; t; ) {
+        Declaration* td = t->decl;
+        Declaration* mod = td ? td->getModule() : 0;
+        for (Declaration* m = mod ? mod->subs : 0; m; m = m->next) {
+            if (m->kind == Declaration::Procedure && m->typebound && !m->forward
+                    && m->outer == td && m->getPd()
+                    && !slotDecls.contains(m->getPd()->slot))
+                slotDecls[m->getPd()->slot] = m;
+        }
+        Type* b = t->getType();
+        t = b ? b->deref() : 0;
+    }
+    quint32 nslots = (quint32)vt->methods.size();
+    if (!slotDecls.isEmpty())
+        nslots = qMax(nslots, (quint32)(slotDecls.lastKey() + 1));
+
     // Collect ancestor vtable indices (self at index 0, parent at 1, etc.)
     // Walk the Type hierarchy instead of Vtable.parent because parent links
     // are NULL when the base type is from an imported module.
@@ -168,15 +186,15 @@ quint32 Renderer::getOrEmitVtable(int vtableIdx)
         }
     }
 
-    quint32 curSize = d_elf.sectionSize(d_sections.data);
+    quint32 curSize = d_elf.sectionSize(d_sections.rodata);
     quint32 pad = (4 - (curSize & 3)) & 3;
     if (pad > 0) {
         char zeros[4] = {0};
-        d_elf.appendToSection(d_sections.data, zeros, pad);
+        d_elf.appendToSection(d_sections.rodata, zeros, pad);
     }
 
     // Interface vtables contain only method entries.
-    quint32 vtableOff = d_elf.sectionSize(d_sections.data) + (isInterface ? 0 : MaxExtensions * 4);
+    quint32 vtableOff = d_elf.sectionSize(d_sections.rodata) + (isInterface ? 0 : MaxExtensions * 4);
     d_vtableOffsets[vtableIdx] = vtableOff;
 
     if( !isInterface )
@@ -184,28 +202,30 @@ quint32 Renderer::getOrEmitVtable(int vtableIdx)
         // Emit extension level array (MaxExtensions entries at negative offsets).
         int extlev = ancestors.size() - 1;
         for (int k = MaxExtensions - 1; k >= 0; k--) {
-            quint32 entryPos = d_elf.sectionSize(d_sections.data);
+            quint32 entryPos = d_elf.sectionSize(d_sections.rodata);
             quint32 zero = 0;
-            d_elf.appendToSection(d_sections.data, (const char*)&zero, 4);
+            d_elf.appendToSection(d_sections.rodata, (const char*)&zero, 4);
             if (k <= extlev) {
                 int ancestorIdx = ancestors[extlev - k];
                 // Use canonical global vtable symbol so cross-module isinst works
                 quint32 vtSym = getOrCreateVtableSymbol(ancestorIdx);
-                d_fixups.recordDataRef(entryPos, vtSym, 0);
+                d_fixups.recordRodataRef(entryPos, vtSym, 0);
             }
         }
 
-        Q_ASSERT(d_elf.sectionSize(d_sections.data) == vtableOff);
+        Q_ASSERT(d_elf.sectionSize(d_sections.rodata) == vtableOff);
     }
 
-    for (size_t i = 0; i < vt->methods.size(); i++) {
+    for (quint32 i = 0; i < nslots; i++) {
         quint32 zero = 0;
-        d_elf.appendToSection(d_sections.data, (const char*)&zero, 4);
+        d_elf.appendToSection(d_sections.rodata, (const char*)&zero, 4);
         int procIdx = -1;
-        for (int p = 0; p < d_code.procCount(); p++) {
-            if (d_code.getProc(p) == vt->methods[i]) {
-                procIdx = p;
-                break;
+        if (i < vt->methods.size() && vt->methods[i]) {
+            for (int p = 0; p < d_code.procCount(); p++) {
+                if (d_code.getProc(p) == vt->methods[i]) {
+                    procIdx = p;
+                    break;
+                }
             }
         }
         if (procIdx >= 0) {
@@ -214,7 +234,21 @@ quint32 Renderer::getOrEmitVtable(int vtableIdx)
                 symIdx = d_procSymbols[procIdx];
             else
                 symIdx = getOrCreateExtSymbol(procIdx);
-            d_fixups.recordDataRef(vtableOff + i * 4, symIdx);
+            d_fixups.recordRodataRef(vtableOff + i * 4, symIdx);
+        } else {
+            // Method not translated in this module (inherited or unused here):
+            // bound procs are exported as GLOBAL symbols by their defining
+            // module, so reference the implementing decl by name.
+            Declaration* decl = 0;
+            if (i < vt->methods.size() && vt->methods[i] && vt->methods[i]->decl)
+                decl = vt->methods[i]->decl;
+            else if (slotDecls.contains((int)i))
+                decl = slotDecls[(int)i];
+            if (decl) {
+                quint32 symIdx = d_elf.addSymbol(elfSymName(decl->toPath()),
+                                                 0, 0, 0, STB_GLOBAL, STT_FUNC);
+                d_fixups.recordRodataRef(vtableOff + i * 4, symIdx);
+            }
         }
     }
     d_vtableOffsets[vtableIdx] = vtableOff;
@@ -235,7 +269,7 @@ quint32 Renderer::getOrCreateVtableSymbol(int vtableIdx)
     quint32 symIdx;
     if (declaringModule == d_currentModule) {
         quint32 vtOff = d_vtableOffsets.value(vtableIdx, 0);
-        symIdx = d_elf.addSymbol(symName, d_sections.data, vtOff, 0, STB_GLOBAL, STT_OBJECT);
+        symIdx = d_elf.addSymbol(symName, d_sections.rodata, vtOff, 0, STB_GLOBAL, STT_OBJECT);
     } else {
         symIdx = d_elf.addSymbol(symName, 0, 0, 0, STB_GLOBAL, STT_OBJECT);
     }
@@ -275,7 +309,7 @@ void Renderer::emitVtableFixupAt(Register destReg, quint32 offset, Type* t,
                 quint32 luiOff = em.currentPosition();
                 em.lui(T4, 0);
                 em.addi(T4, T4, 0);
-                fix.recordAbsAddr(luiOff, d_dataSymIdx, vtOff);
+                fix.recordAbsAddr(luiOff, d_rodataSymIdx, vtOff);
                 // Store vtable pointer at destReg + offset
                 if (offset == 0) {
                     em.sw(T4, destReg, 0);
@@ -341,8 +375,7 @@ void Renderer::initDataVtable(Type* t, quint32 baseOff)
         int vtIdx = d_code.findVtableIdx(t);
         if (vtIdx >= 0) {
             quint32 vtOff = getOrEmitVtable(vtIdx);
-            d_elf.addRelocation(d_sections.relData, baseOff, d_dataSymIdx, R_RISCV_32);
-            d_elf.patchWord(d_sections.data, baseOff, vtOff);
+            d_elf.addRelocation(d_sections.relData, baseOff, d_rodataSymIdx, R_RISCV_32, vtOff);
         }
         foreach (Declaration* field, t->subs) {
             if (field->kind == Declaration::Field) {
@@ -415,7 +448,7 @@ void Renderer::emitRuntimeVtableInit(Type* t, quint32 baseOff)
             quint32 luiOff1 = em.currentPosition();
             em.lui(T1, 0);
             em.addi(T1, T1, 0);
-            fix.recordAbsAddr(luiOff1, d_dataSymIdx, vtOff);
+            fix.recordAbsAddr(luiOff1, d_rodataSymIdx, vtOff);
 
             // Store vtable pointer
             em.sw(T1, T0, 0);
@@ -740,7 +773,7 @@ bool Renderer::renderModule(Declaration* module)
         }
     }
 
-    d_fixups.generateRelocations(d_elf, d_sections.relText, d_sections.relData);
+    d_fixups.generateRelocations(d_elf, d_sections.relText, d_sections.relData, d_sections.relRodata);
 
     // Serialize the module's public interface as MIL text into the .micron.mod section
     QByteArray modContent;
@@ -4372,7 +4405,7 @@ int Renderer::emitOp(Procedure& proc, int pc)
     case LL_ldiface: {
         popReg(T1); // T1 = obj pointer
         quint32 vtableOff = getOrEmitVtable(val);
-        loadAddr(T0, d_dataSymIdx, vtableOff);
+        loadAddr(T0, d_rodataSymIdx, vtableOff);
         pushRegPair(T0, T1);
         return 1;
     }
@@ -4776,7 +4809,7 @@ bool Renderer::generateMainObject(const QByteArrayList& moduleNames, const QStri
         em.jalr(Zero, Ra, 0); // ret
 
         elf.appendToSection(sec.text, em.machineCode());
-        fix.generateRelocations(elf, sec.relText, sec.relData);
+        fix.generateRelocations(elf, sec.relText, sec.relData, sec.relRodata);
 
         elf.addSymbol("_start", sec.text, 0, micMainOff, STB_GLOBAL, STT_FUNC);
         elf.addSymbol("__mic$main", sec.text, micMainOff,
@@ -4809,7 +4842,7 @@ bool Renderer::generateMainObject(const QByteArrayList& moduleNames, const QStri
 #endif
 
         elf.appendToSection(sec.text, em.machineCode());
-        fix.generateRelocations(elf, sec.relText, sec.relData);
+        fix.generateRelocations(elf, sec.relText, sec.relData, sec.relRodata);
 
         elf.addSymbol("_start", sec.text, 0, em.currentPosition(), STB_GLOBAL, STT_FUNC);
     }

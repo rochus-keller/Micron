@@ -40,7 +40,7 @@ namespace Mil
     #endif
             meta(m),anonymous(false),objectInit(false),typebound(false),
             ownstype(false),inline_(false),invar(false),extern_(false),forward(false),validated(false),generic(0),hasErrors(0),hasExit(0),
-            type(0),public_(0),entryPoint(0),owned(0),nobody(0),pointerInit(0),override_(0),translated(0),foreign_(0),subsborrowed(0) {}
+            type(0),public_(0),entryPoint(0),owned(0),nobody(0),pointerInit(0),override_(0),translated(0),foreign_(0),subsborrowed(0),volatile_(0) {}
         virtual ~Node();
 
         enum Meta { Inval, T, D, E, S };
@@ -61,6 +61,7 @@ namespace Mil
         uint objectInit : 1; // this or enclosed type need object initialization (set vtbl pointer)
         uint pointerInit : 1; // this or enclosed type need pointer nulling (to make the GC happy)
         uint owned : 1;
+        uint volatile_ : 1; // Pointer: pointer to volatile
 
         // Declaration:
         // TODO instead of separate bits:
@@ -80,7 +81,7 @@ namespace Mil
 
         // statement
         uint hasExit : 1;
-        // 31 bits
+        // 32 bits
 
         Mic::RowCol pos; // Declaration, Expression
 

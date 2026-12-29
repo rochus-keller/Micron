@@ -113,16 +113,16 @@ void AstModel::clear()
 
 Declaration*AstModel::findModuleByName(const QByteArray& name) const
 {
+    // check by value; name may originate from a split/parse
     foreach( Declaration* module, importer )
     {
-        if( module->name.constData() == name.constData() )
+        if( module->name == name )
             return module;
     }
 
-    // TODO: consider generic module instances with e.g. a deterministic suffix
     foreach( Declaration* module, modules )
     {
-        if( module->name.constData() == name.constData() )
+        if( module->name == name )
             return module;
     }
 

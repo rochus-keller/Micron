@@ -58,6 +58,8 @@ public:
 
     Value pop();
     Value top();
+    Value& topRef();
+    bool assureTopOnMilStack(bool pop, const RowCol &pos); // send current top const to mil stack
 
     Type* smallestUIntType(const QVariant& ) const;
     Type* smallestIntType(const QVariant& ) const;
@@ -129,7 +131,6 @@ protected:
     // expression:
     bool unaryOp(quint8 op, const RowCol& pos); // Tok_Tilde, Tok_NOT, Tok_Plus, Tok_Minus, Tok_At
     bool binaryOp(quint8 op, const RowCol &pos); // push lhs first
-    bool assureTopOnMilStack(bool pop, const RowCol &pos); // send current top const to mil stack
     bool shortCircuitAnd(Expression*);
     bool shortCircuitOr(Expression*);
 

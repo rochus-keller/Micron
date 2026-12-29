@@ -1,1 +1,1 @@
-#define MICRON_VERSION "0.6.8"
+#define MICRON_VERSION "0.6.9"

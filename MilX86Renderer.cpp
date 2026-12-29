@@ -974,6 +974,21 @@ bool Renderer::renderProcedure(Procedure& proc, int procIdx)
 {
     d_localsSize = (proc.localsSize + 3) & ~3;
     d_argsSize = proc.argsSize;
+    d_portLatchOff = 0;
+    for( int i = 0; i < proc.ops.size(); i++ )
+    {
+        const LL_op op = (LL_op)proc.ops[i].op;
+        if( op == LL_getreg || op == LL_putreg )
+        {
+            const quint16 r = proc.ops[i].val & 0xffff;
+            if( (r >= 17 && r <= 20) || r == 22 || r == 23 || r == 24 )
+            {
+                d_localsSize += 4;
+                d_portLatchOff = -4;
+                break;
+            }
+        }
+    }
 
     scanBranchTargets(proc);
     emitPrologue(d_localsSize);
@@ -3422,6 +3437,82 @@ int Renderer::emitOp(Procedure& proc, int pc)
     case LL_getreg: {
         const quint16 regNum = val & 0xffff;
         const quint8 byteWidth = (val >> 16) & 0xff;
+        if( regNum >= 16 )
+        {
+            if( byteWidth == 8 )
+            {
+                qWarning() << "X86Renderer: GETREG width 8 not supported for reg" << regNum;
+                return 1;
+            }
+            if( regNum == 17 )
+            {
+                // X86_IN8: in al, dx (dx := latch, zero-extended)
+                em.mov_rm(EDX, EBP, d_portLatchOff);
+                em.emitByte(0x31);
+                em.emitByte(0xC0);
+                em.emitByte(0xEC);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 19 )
+            {
+                // X86_IN16: in ax, dx (dx := latch, zero-extended)
+                em.mov_rm(EDX, EBP, d_portLatchOff);
+                em.emitByte(0x31);
+                em.emitByte(0xC0);
+                em.emitByte(0x66);
+                em.emitByte(0xED);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 22 )
+            {
+                // X86_IN32: in eax, dx (dx := latch)
+                em.mov_rm(EDX, EBP, d_portLatchOff);
+                em.emitByte(0xED);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 27 )
+            {
+                // EFLAGS: pushfd; pop eax
+                em.emitByte(0x9C);
+                em.emitByte(0x58);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 32 )
+            {
+                // CR0: mov eax, cr0
+                em.emitByte(0x0F);
+                em.emitByte(0x20);
+                em.emitByte(0xC0);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 34 )
+            {
+                // CR2: mov eax, cr2
+                em.emitByte(0x0F);
+                em.emitByte(0x20);
+                em.emitByte(0xD0);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 35 )
+            {
+                // CR3: mov eax, cr3
+                em.emitByte(0x0F);
+                em.emitByte(0x20);
+                em.emitByte(0xD8);
+                pushReg(EAX);
+                return 1;
+            }else if( regNum == 36 )
+            {
+                // CR4: mov eax, cr4
+                em.emitByte(0x0F);
+                em.emitByte(0x20);
+                em.emitByte(0xE0);
+                pushReg(EAX);
+                return 1;
+            }
+            qWarning() << "X86Renderer: unsupported GETREG" << regNum;
+            return 1;
+        }
         X86::Register hwReg = x86RegFromNum(regNum);
         if (byteWidth == 8) {
             X86::Register hwRegHi = x86RegFromNum(regNum + 1);
@@ -3435,6 +3526,146 @@ int Renderer::emitOp(Procedure& proc, int pc)
     case LL_putreg: {
         const quint16 regNum = val & 0xffff;
         const quint8 byteWidth = (val >> 16) & 0xff;
+        if( regNum >= 16 )
+        {
+            if( byteWidth == 8 )
+            {
+                qWarning() << "X86Renderer: PUTREG width 8 not supported for reg" << regNum;
+                return 1;
+            }
+            if( regNum == 16 )
+            {
+                // X86_HLT
+                popReg(EAX);
+                em.emitByte(0xF4);
+                return 1;
+            }else if( regNum == 18 )
+            {
+                // X86_OUT8: out dx, al (dx := latch)
+                popReg(EAX);
+                em.mov_rm(EDX, EBP, d_portLatchOff);
+                em.emitByte(0xEE);
+                return 1;
+            }else if( regNum == 20 )
+            {
+                // X86_OUT16: out dx, ax (dx := latch)
+                popReg(EAX);
+                em.mov_rm(EDX, EBP, d_portLatchOff);
+                em.emitByte(0x66);
+                em.emitByte(0xEF);
+                return 1;
+            }else if( regNum == 21 )
+            {
+                // X86_LTR: ltr ax
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x00);
+                em.emitByte(0xD8);
+                return 1;
+            }else if( regNum == 23 )
+            {
+                // X86_OUT32: out dx, eax (dx := latch)
+                popReg(EAX);
+                em.mov_rm(EDX, EBP, d_portLatchOff);
+                em.emitByte(0xEF);
+                return 1;
+            }else if( regNum == 24 )
+            {
+                // X86_PORT latch
+                popReg(EAX);
+                em.mov_mr(EBP, d_portLatchOff, EAX);
+                return 1;
+            }else if( regNum == 25 )
+            {
+                // LGDT [eax]
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x01);
+                em.emitByte(0x10);
+                return 1;
+            }else if( regNum == 26 )
+            {
+                // LIDT [eax]
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x01);
+                em.emitByte(0x18);
+                return 1;
+            }else if( regNum == 27 )
+            {
+                // EFLAGS: push eax; popfd
+                popReg(EAX);
+                em.emitByte(0x50);
+                em.emitByte(0x9D);
+                return 1;
+            }else if( regNum == 28 )
+            {
+                // LLDT ax
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x00);
+                em.emitByte(0xD0);
+                return 1;
+            }else if( regNum == 29 )
+            {
+                // X86_SEGLOAD: value = codeSel + dataSel * 10000H
+                popReg(EAX);
+                // mov ecx, eax; shr ecx, 16
+                em.emitByte(0x89); em.emitByte(0xC1);
+                em.emitByte(0xC1); em.emitByte(0xE9); em.emitByte(0x10);
+                // mov ds/es/fs/gs/ss, cx
+                em.emitByte(0x8E); em.emitByte(0xD9);
+                em.emitByte(0x8E); em.emitByte(0xC1);
+                em.emitByte(0x8E); em.emitByte(0xE1);
+                em.emitByte(0x8E); em.emitByte(0xE9);
+                em.emitByte(0x8E); em.emitByte(0xD1);
+                // movzx eax, ax; push eax
+                em.emitByte(0x0F); em.emitByte(0xB7); em.emitByte(0xC0);
+                em.emitByte(0x50);
+                // call +0; pop ecx; add ecx, 6; push ecx; retf
+                em.emitByte(0xE8);
+                em.emitByte(0x00); em.emitByte(0x00); em.emitByte(0x00); em.emitByte(0x00);
+                em.emitByte(0x59);
+                em.emitByte(0x83); em.emitByte(0xC1); em.emitByte(0x06);
+                em.emitByte(0x51);
+                em.emitByte(0xCB);
+                return 1;
+            }else if( regNum == 32 )
+            {
+                // CR0: mov cr0, eax
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x22);
+                em.emitByte(0xC0);
+                return 1;
+            }else if( regNum == 35 )
+            {
+                // CR3: mov cr3, eax
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x22);
+                em.emitByte(0xD8);
+                return 1;
+            }else if( regNum == 36 )
+            {
+                // CR4: mov cr4, eax
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x22);
+                em.emitByte(0xE0);
+                return 1;
+            }else if( regNum == 37 )
+            {
+                // INVLPG [eax]
+                popReg(EAX);
+                em.emitByte(0x0F);
+                em.emitByte(0x01);
+                em.emitByte(0x38);
+                return 1;
+            }
+            qWarning() << "X86Renderer: unsupported PUTREG" << regNum;
+            return 1;
+        }
         X86::Register hwReg = x86RegFromNum(regNum);
         if (byteWidth == 8) {
             X86::Register hwRegHi = x86RegFromNum(regNum + 1);

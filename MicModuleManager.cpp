@@ -28,6 +28,7 @@
 #include "MilLexer.h"
 #include "MilValidator.h"
 #include "MicAstLoader.h"
+#include "MilCeeGen.h"
 #include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
@@ -194,11 +195,9 @@ QByteArray ModuleManager::modulePath(const QByteArrayList& path)
     return path.join('$');
 }
 
-QByteArray ModuleManager::moduleSuffix(const MetaActualList&)
+QByteArray ModuleManager::moduleSuffix(const MetaActualList& ma)
 {
-    // TODO: intermediate solution, as in the CLI front-end; generic instantiations
-    // will need a suffix which uniquely identifies the actual meta arguments
-    return "$" + QByteArray::number(cache.size());
+    return Import::suffixOf(ma);
 }
 
 ModuleManager::Entry* ModuleManager::entryFor(const Import& imp)
@@ -208,6 +207,16 @@ ModuleManager::Entry* ModuleManager::entryFor(const Import& imp)
     foreach( Entry* e, cache )
         if( e->imp == imp )
             return e;
+    if( !imp.metaActuals.isEmpty() )
+    {
+        const QByteArray suffix = Import::suffixOf(imp.metaActuals);
+        foreach( Entry* e, cache )
+            if( e->imp.path == imp.path && !e->imp.metaActuals.isEmpty() &&
+                    Import::suffixOf(e->imp.metaActuals) == suffix )
+                error(QString("generic instance name collision: '%1' and '%2'").arg(
+                          QString::fromUtf8(Import::canonicalOf(e->imp.metaActuals)),
+                          QString::fromUtf8(Import::canonicalOf(imp.metaActuals))));
+    }
     Entry* e = new Entry();
     e->imp = imp;
     cache.append(e);
@@ -216,18 +225,31 @@ ModuleManager::Entry* ModuleManager::entryFor(const Import& imp)
 
 Declaration* ModuleManager::loadModule(const Import& imp)
 {
-    Location loc = locator ? locator->locate(imp) : Location();
+    Import lookup = imp;
+    if( !imp.instance.isEmpty() )
+        // an instance imported by name is only available as prebuilt, e.g. List++<hash>.mob
+        lookup.path.last() = Mil::CeeGen::escapeFilename(imp.path.last() + imp.instance);
+    Location loc = locator ? locator->locate(lookup) : Location();
+    if( loc.kind == NotFound && !imp.metaActuals.isEmpty() )
+    {
+        // no generic source; the instance might be available as mob
+        lookup.path.last() = Mil::CeeGen::escapeFilename(imp.path.last() + Import::suffixOf(imp.metaActuals));
+        loc = locator ? locator->locate(lookup) : Location();
+    }
     if( loc.kind == NotFound )
     {
-        error(QString("cannot locate module '%1'").arg(QString::fromUtf8(imp.path.join('.'))));
+        error(QString("cannot locate module '%1'").arg(QString::fromUtf8(lookup.path.join('.'))));
         return 0;
     }
 
      // as in Project2: make sure each module is registered under full virtual path
     Import fixedImp = imp;
     if( !loc.path.isEmpty() )
+    {
         // TODO: check the logic that the new module is in the package where it was actually found
         fixedImp.path = loc.path;
+        fixedImp.path.last() = imp.path.last();
+    }
 
     Entry* e = entryFor(fixedImp);
     if( e->mic )
@@ -382,26 +404,22 @@ Mil::Declaration* ModuleManager::onMilImport(const Mil::Import& imp)
         return found;
 
     // otherwise locate and load in any format
-    Import micImp;
-    micImp.path = imp.moduleName.split('$');
-    loadModule(micImp);
+    loadModule(Import::fromMilName(imp.moduleName));
     return findMil(imp.moduleName);
 }
 
 Declaration* ModuleManager::resolveModule(const QByteArray& milModuleName)
 {
-    Import micImp;
-    micImp.path = milModuleName.split('$');
-    return loadModule(micImp);
+    foreach( Entry* e, cache )
+        if( e->mic && e->mic->data.value<ModuleData>().fullName == milModuleName )
+            return e->mic;
+    return loadModule(Import::fromMilName(milModuleName));
 }
 
 Mil::Declaration* ModuleManager::findMil(const QByteArray& milName)
 {
-    // the name may originate from a split/parse, so compare by value
-    foreach( Mil::Declaration* m, mdl.getModules() )
-        if( m->name == milName )
-            return m;
-    return 0;
+    // includes the modules currently being parsed, e.g. the importer of an instance
+    return mdl.findModuleByName(milName);
 }
 
 void ModuleManager::recordInvar(const AstLoader& al)

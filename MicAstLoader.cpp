@@ -177,8 +177,9 @@ Declaration* AstLoader::loadModule(Mil::Declaration* milModule)
 
     ModuleData md;
     md.fullName = sym(milModule->name); // must match the MIL module name for re-export
-    foreach( const QByteArray& seg, milModule->name.split('$') )
+    foreach( const QByteArray& seg, Import::pathOf(milModule->name) )
         md.path += sym(seg);
+    md.suffix = Import::instanceOf(milModule->name);
     if( milModule->md )
     {
         if( !milModule->md->source.isEmpty() )
@@ -250,8 +251,9 @@ void AstLoader::createImport(Mil::Declaration* milImport)
         return;
 
     Import imp;
-    foreach( const QByteArray& seg, milName.split('$') )
+    foreach( const QByteArray& seg, Import::pathOf(milName) )
         imp.path << sym(seg);
+    imp.instance = Import::instanceOf(milName);
     imp.importer = d_micModule;
     if( resolver )
         imp.resolved = resolver->resolveModule(milName);
@@ -468,6 +470,7 @@ Type* AstLoader::buildInlineType(Mil::Type* mt)
         {
             Type* t = new Type();
             t->kind = Type::Pointer;
+            t->len = mt->volatile_ ? 1 : 0;
             t->anonymous = true;
             t->setType(mapType(mt->getType()));
             return t;
@@ -580,6 +583,7 @@ void AstLoader::fillType(Mil::Declaration* milDecl, Declaration* micDecl)
         break;
     case Mil::Type::Pointer:
         t->kind = Type::Pointer;
+        t->len = mt->volatile_ ? 1 : 0;
         t->setType(mapType(mt->getType()));
         break;
     case Mil::Type::Array:
@@ -647,13 +651,20 @@ void AstLoader::fillConst(Mil::Declaration* milDecl, Declaration* micDecl)
         switch( c->kind )
         {
         case Mil::Constant::I:
-            micDecl->data = QVariant::fromValue((qlonglong)c->i);
-            t = mdl->getType(Type::UniInt);
+            // only bool and char are explicit; any other integer constant is a universal integer
+            if( t && t->kind == Type::BOOL )
+                micDecl->data = QVariant(c->i != 0);
+            else if( t && t->kind == Type::CHAR )
+                micDecl->data = QVariant::fromValue((char)(quint8)c->i);
+            else
+            {
+                micDecl->data = QVariant::fromValue((qlonglong)c->i);
+                t = mdl->getType(Type::UniInt);
+            }
             break;
         case Mil::Constant::D:
             micDecl->data = QVariant::fromValue((double)c->d);
-            if( t == 0 )
-                t = mdl->getType(Type::FLT64);
+            t = mdl->getType(Type::FLT64);
             break;
         case Mil::Constant::P:
             micDecl->data = QVariant::fromValue((qulonglong)c->p);
@@ -661,7 +672,15 @@ void AstLoader::fillConst(Mil::Declaration* milDecl, Declaration* micDecl)
                 t = mdl->getType(Type::UINT64);
             break;
         case Mil::Constant::S:
-            micDecl->data = QVariant::fromValue(QByteArray(c->s));
+            {
+                QByteArray str(c->s);
+                if( str.size() >= 2 &&
+                        ( str.startsWith('"') && str.endsWith('"') ||
+                          str.startsWith('\'') && str.endsWith('\'') ) )
+                    str = str.mid(1, str.size()-2);
+                str += '\0';
+                micDecl->data = QVariant::fromValue(str);
+            }
             if( t == 0 )
                 t = mdl->getType(Type::StrLit);
             break;

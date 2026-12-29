@@ -61,6 +61,7 @@ namespace Mil
         Expression* stackAt(int) const;
         Expression* eatStack(quint32 n);
         Type* toType(Constant* c);
+        void checkConstType(Declaration* d);
         bool equal(Type* lhs, Type* rhs);
         bool assigCompat(Type* lhs, Type* rhs);
         bool assigCompat(Type* lhs, Expression* rhs);

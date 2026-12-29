@@ -32,6 +32,7 @@
 #include "MilParser.h"
 #include "MilToken.h"
 #include "MilCeeGen.h"
+#include "MilCeeGen.h"
 #include "MilX86Renderer.h"
 #include "MilAstSerializer.h"
 #include "MilInterpreter.h"
@@ -125,19 +126,13 @@ public:
     Mil::Declaration* loadModule( const Mil::Import& imp )
     {
         // MIL resolves imports by name in the already populated model first
-        foreach( Mil::Declaration* m, prj->d_modMan.getModel().getModules() )
-            if( m->name == imp.moduleName ) // by value; the name may originate from a split/parse
-                return m;
+        Mil::Declaration* m = prj->d_modMan.getModel().findModuleByName(imp.moduleName);
+        if( m )
+            return m;
 
         // otherwise locate and load the module into Mil::AstModel and lookup the module again afterwards
-        Import micImp;
-        micImp.path = imp.moduleName.split('$');
-        prj->loadModule(micImp);
-
-        foreach( Mil::Declaration* m, prj->d_modMan.getModel().getModules() )
-            if( m->name == imp.moduleName ) // by value; the name may originate from a split/parse
-                return m;
-        return 0;
+        prj->loadModule(Import::fromMilName(imp.moduleName));
+        return prj->d_modMan.getModel().findModuleByName(imp.moduleName);
     }
 };
 
@@ -648,7 +643,7 @@ bool Project2::generateX86(const QString &outDir, QStringList& objFiles, bool in
 
 bool Project2::generateRV32(const QString &outDir, QStringList &objFiles, bool indirectMain)
 {
-    QStringList res = Mil::Backend::compileRv32(d_modMan.getModel(), outDir, d_dbg, indirectMain, false);
+    QStringList res = Mil::Backend::compileRv32(d_modMan.getModel(), outDir, d_dbg, indirectMain, true);
     if( res.isEmpty() )
         return false;
     objFiles = res;
@@ -773,9 +768,21 @@ Declaration *Project2::loadModule(const Import &imp)
 {
     // toFile also finds modules with incomplete path, such as Interface instead of som.Interface
     // we must thus look for the file first, so that we can complete the Import spec if necessary
-    File* file = toFile(imp);
+    Import lookup = imp;
+    if( !imp.instance.isEmpty() )
+        // an instance imported by name is only available as prebuilt, e.g. List++<hash>.mob
+        lookup.path.last() = Mil::CeeGen::escapeFilename(imp.path.last() + imp.instance);
+    File* file = toFile(lookup);
     if( file == 0 )
-        file = findInSearchPaths(imp);
+        file = findInSearchPaths(lookup);
+    if( file == 0 && !imp.metaActuals.isEmpty() )
+    {
+        // no generic source; the instance might be available as mob
+        lookup.path.last() = Mil::CeeGen::escapeFilename(imp.path.last() + Import::suffixOf(imp.metaActuals));
+        file = toFile(lookup);
+        if( file == 0 )
+            file = findInSearchPaths(lookup);
+    }
     if( file == 0 )
     {
         QString importer;
@@ -917,9 +924,7 @@ Declaration* Project2::resolveModule(const QByteArray& milModuleName)
     const ModuleSlot* ms = find(milModuleName);
     if( ms != 0 )
         return ms->decl;
-    Import imp;
-    imp.path = milModuleName.split('$');
-    return loadModule(imp);
+    return loadModule(Import::fromMilName(milModuleName));
 }
 
 bool Project2::dump(Declaration *module)
@@ -981,6 +986,20 @@ Project2::ModuleSlot *Project2::find(const Import &imp)
     {
         if( d_modules[i].imp == imp )
             return &d_modules[i];
+    }
+    if( !imp.metaActuals.isEmpty() )
+    {
+        const QByteArray suffix = Import::suffixOf(imp.metaActuals);
+        for(int i = 0; i < d_modules.size(); i++ )
+        {
+            const Import& other = d_modules[i].imp;
+            if( other.path == imp.path && !other.metaActuals.isEmpty() &&
+                    Import::suffixOf(other.metaActuals) == suffix )
+                errors << Error(QString("generic instance name collision: '%1' and '%2'").arg(
+                                    QString::fromUtf8(Import::canonicalOf(other.metaActuals)),
+                                    QString::fromUtf8(Import::canonicalOf(imp.metaActuals))),
+                                imp.importedAt, QString());
+        }
     }
     return 0;
 }

@@ -110,6 +110,7 @@ namespace Mic
     protected slots:
         void onParse();
         void onRun();
+        void onSendInput();
         void onInterpret();
         void onInterpret2();
         void onAbort();

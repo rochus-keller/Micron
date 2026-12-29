@@ -1060,6 +1060,12 @@ Value Evaluator::top()
     return res;
 }
 
+Value& Evaluator::topRef()
+{
+    Q_ASSERT(!stack.isEmpty());
+    return stack.back();
+}
+
 bool Evaluator::assureTopOnMilStack(bool pop, const RowCol& pos)
 {
     bool res = true;

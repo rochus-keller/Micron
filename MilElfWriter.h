@@ -94,6 +94,7 @@ namespace Mil
             quint32 rodata; // .rodata
             quint32 relText; // .rel.text
             quint32 relData; // .rel.data
+            quint32 relRodata; // .rel.rodata
             quint32 micronMod; // .micron.mod (optional, 0 if not created)
         };
         StandardSections createStandardSections();

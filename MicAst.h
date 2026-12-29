@@ -129,7 +129,7 @@ namespace Mic
         Kind kind;
 #endif
 
-        quint32 len; // array length
+        quint32 len; // array length; 1 for pointer to VAR 
         // type: array/pointer base type, return type
         QList<Declaration*> subs; // list of record fields or enum elements, or params for proc type
         Declaration* decl;
@@ -150,6 +150,7 @@ namespace Mic
         bool isCharArray() const { return kind == Array && getType() && getType()->kind == CHAR; }
         bool isByteArray() const { return kind == Array && getType() && getType()->kind == UINT8; }
         bool isObjectPointer() const;
+        bool isVolatilePtr() const { return kind == Pointer && len != 0; }
         bool isPointerProcType() const { return kind == Pointer || (kind == Proc && !typebound); }
         bool isCompoundPointer() const { return kind == Interface || (kind == Proc && typebound); }
 
@@ -295,8 +296,14 @@ namespace Mic
         Declaration* resolved; // points to imported module
         Declaration* importer;
         RowCol importedAt;
+        QByteArray instance; // $$<hash> 
         Import():importer(0),resolved(0){}
         bool operator==(const Mic::Import& rhs) const;
+        static QByteArray canonicalOf(const MetaActualList&);
+        static QByteArray suffixOf(const MetaActualList&); // deterministic instance name suffix
+        static QByteArray instanceOf(const QByteArray& milName); // $$<hash> part or empty
+        static QByteArrayList pathOf(const QByteArray& milName);
+        static Import fromMilName(const QByteArray& milName);
     };
 
     typedef QList<Declaration*> MetaParamList;

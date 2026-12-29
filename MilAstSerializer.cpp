@@ -131,7 +131,7 @@ static void renderType(const Declaration* d, AbstractRenderer* r, AstSerializer:
         r->addType(d->name,d->public_,t->toQuali(),Mil::EmiTypes::Alias);
         break;
     case Type::Pointer:
-        r->addType(d->name,d->public_,toQuali(t->getType()),Mil::EmiTypes::Pointer);
+        r->addType(d->name,d->public_,toQuali(t->getType()),Mil::EmiTypes::Pointer, t->volatile_ ? 1 : 0);
         break;
     case Type::Array:
         r->addType(d->name,d->public_,toQuali(t->getType()),Mil::EmiTypes::Array,t->len);
@@ -152,16 +152,19 @@ static void renderVar(const Declaration* v, AbstractRenderer* r)
 static void renderConst(const Declaration* v, AbstractRenderer* r)
 {
     QVariant val;
-    // A structured constant (byte string / component list) carries its type so
-    // the literal can be reconstructed; a scalar constant (I/D/P/S/R) derives
-    // its type from its value and is rendered as the bare `name = value` form.
-    // Passing the type to toVariant for a scalar would trigger the B/C assertion,
-    // and emitting a type qualifier would produce spurious `: <type>` output.
     const bool structured = v->c && ( v->c->kind == Constant::B || v->c->kind == Constant::C );
-    Type* t = structured ? v->getType() : 0;
+    Type* t = v->getType();
+    Type* dt = t ? t->deref() : 0;
+    // to avoid mix up of integer, char and bool, the specific type of the latter is kept
+    const bool typed = dt && ( structured || dt->kind == Type::BOOL || dt->kind == Type::CHAR );
     if( v->c )
-        val = ConstrLiteral::toVariant(v->c, t);
-    r->addConst( t ? toQuali(t) : Quali(), v->name, val);
+    {
+        if( v->c->kind == Constant::S )
+            val = QString::fromLatin1(v->c->s);
+        else
+            val = ConstrLiteral::toVariant(v->c, structured ? t : 0);
+    }
+    r->addConst( typed ? toQuali(t) : Quali(), v->name, val);
 }
 
 static void renderPos(ProcData& proc, const Mic::RowCol& pos, quint32& line, AstSerializer::DbgInfo dbi)
@@ -557,7 +560,7 @@ static bool renderModule(AbstractRenderer* r, const Mil::Declaration* module,
             r->addImport(sub->imported->name);
             break;
         case Declaration::Importer:
-            r->addImport(sub->imported->name, true);
+            r->addImport(sub->imported ? sub->imported->name : sub->name, true);
             break;
         case Declaration::ConstDecl:
             if( interfaceOnly && !sub->public_ )

@@ -182,6 +182,11 @@ ElfWriter::StandardSections ElfWriter::createStandardSections()
     d_sections[ss.relData].info = ss.data;
     d_sections[ss.relData].entsize = relEntSize;
 
+    ss.relRodata = addSection(relPrefix + ".rodata", relType, 0, 4);
+    d_sections[ss.relRodata].link = d_symtabIdx;
+    d_sections[ss.relRodata].info = ss.rodata;
+    d_sections[ss.relRodata].entsize = relEntSize;
+
     ss.micronMod = 0; // not created by default
     return ss;
 }

@@ -72,8 +72,12 @@ namespace Rv32
         // Record an absolute 32-bit data reference at dataOffset in .data section.
         void recordDataRef(quint32 dataOffset, quint32 symbolIdx, qint32 addend = 0);
 
+        // Record an absolute 32-bit data reference at dataOffset in .rodata section.
+        void recordRodataRef(quint32 dataOffset, quint32 symbolIdx, qint32 addend = 0);
+
         // Generate ELF RELA relocations for all recorded references.
-        void generateRelocations(ElfWriter& elf, quint32 relTextSection, quint32 relDataSection);
+        void generateRelocations(ElfWriter& elf, quint32 relTextSection, quint32 relDataSection,
+                                 quint32 relRodataSection = 0);
 
         void reset();
 
@@ -100,6 +104,7 @@ namespace Rv32
 
         QList<TextReloc> d_textRelocs;
         QList<DataReloc> d_dataRelocs;
+        QList<DataReloc> d_rodataRelocs;
     };
 
 } // Rv32

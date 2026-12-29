@@ -188,6 +188,7 @@ namespace Mic {
         void emitType(Type*);
         Declaration* addHelper(Type*);
         Type* addHelperType(Type::Kind kind, int len, Type* base, const RowCol pos);
+        static bool viaVolatile(Expression* e);
         Type* addHelperType(Type*);
         Type* searchType(Type::Kind kind, int len, Type *base);
         Declaration* addTemp(Type*, const RowCol &pos);

@@ -956,10 +956,12 @@ QByteArray CeeGen::typeRef(Type* t)
             // pointer to open arrays have no extra typedef, instead we use element_type*
             to = deref(to->getType());
         QByteArray prefix;
+        if( t->volatile_ )
+            prefix = "volatile ";
         if( to->isSOA() ) // array types are embedded in a struct
-            prefix = "struct ";
+            prefix += "struct ";
         else if( to->kind == Type::Union )
-            prefix = "union ";
+            prefix += "union ";
         return prefix + typeRef(to) + "*";
     }else if( t->decl )
         return qualident(t->decl);
@@ -1098,6 +1100,8 @@ void CeeGen::typeDecl(QTextStream& out, Declaration* d)
 
 void CeeGen::pointerTo(QTextStream& out, Type* ptr)
 {
+    if( ptr->volatile_ )
+        out << "volatile ";
     Type* to = ptr->getType();
     Type* to2 = deref(to);
     if( to2 && to2->kind == Type::Array && to2->len == 0 )
@@ -2191,7 +2195,8 @@ void CeeGen::expression(QTextStream& out, Expression* e, Type *hint)
             const bool castAddress = e->kind == IL_ldind && e->d &&
                         typeRef(e->d->getType()) != typeRef(pointeeType);
             if( castAddress )
-                out << "(*(" << typeRef(e->d->getType()) << "*)(";
+                out << "(*(" << ( deref(e->lhs->getType())->volatile_ ? "volatile " : "" )
+                    << typeRef(e->d->getType()) << "*)(";
             else
                 out << "(*";
             expression(out, e->lhs);

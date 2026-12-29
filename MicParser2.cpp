@@ -965,6 +965,11 @@ bool Parser2::assigCompat(Type* lhs, Type* rhs, const RowCol& pos)
     if( rhs->kind == Type::Pointer )
         checkPointerResolved(rhs);
 
+    // a pointer to VAR cannot be assigned to a normal pointer, but pointer to any is legal
+    if( lhs->kind == Type::Pointer && rhs->kind == Type::Pointer && rhs->isVolatilePtr() && !lhs->isVolatilePtr() &&
+            !( lhs->getType() && lhs->getType()->kind == Type::Any ) )
+        return false;
+
     // Te and Tv are pointer types and the pointers have equal base types;
     if( lhs->kind == Type::Pointer && rhs->kind == Type::Pointer && equalTypes(lhs->getType(), rhs->getType()) )
         return true;
@@ -1067,6 +1072,10 @@ bool Parser2::assigCompat(Type* lhs, Declaration* rhs, const RowCol& pos)
     if( lhs->isByteArray() && lhs->len > 0 &&
             rhs->kind == Declaration::ConstDecl && rhsT->kind == Type::ByteArrayLit )
         return rhs->data.toByteArray().size() == lhs->len;
+
+    // A string of length 1 can be used wherever a character constant is allowed and vice versa.
+    if( lhs->kind == Type::CHAR && rhs->kind == Declaration::ConstDecl && rhsT->kind == Type::StrLit )
+        return strlen(rhs->data.toByteArray().constData()) == 1;
 
     if( rhs->kind == Declaration::ConstDecl && rhsT->kind == Type::UniInt )
         rhsT = lhs && lhs->isInt() ? ev->smallestIntType(rhs->data) : ev->smallestUIntType(rhs->data);
@@ -1179,8 +1188,8 @@ bool Parser2::equalTypes(Type* lhs, Type* rhs) const
     if( lhs == 0 || rhs == 0 )
         return false;
 
-    // Ta and Tb are pointer types with equal base types
-    if( lhs->kind == Type::Pointer && rhs->kind == Type::Pointer &&
+    // Ta and Tb are pointer types with equal base types, both or neither to VAR
+    if( lhs->kind == Type::Pointer && rhs->kind == Type::Pointer && lhs->len == rhs->len &&
             equalTypes(lhs->getType(), rhs->getType()) )
         return true;
 
@@ -1436,9 +1445,12 @@ void Parser2::ConstDeclaration() {
         v.type = mdl->getType(Type::NoType);
     d->data = v.val;
     d->setType(v.type);
-    if( d->outer->kind == Declaration::Module && d->visi > Declaration::Private &&
-            v.type->kind != Type::NoType )
-        out->addConst(ev->toQuali(v.type), d->name, d->pos, v.val );
+    if( d->outer->kind == Declaration::Module && d->visi > Declaration::Private && v.type->kind != Type::NoType )
+    {
+        // only bool and char are explicit; an integer constant is an untyped literal
+        const bool typed = v.type->kind == Type::BOOL || v.type->kind == Type::CHAR;
+        out->addConst(typed ? ev->toQuali(v.type) : Qualident(), d->name, d->pos, v.val );
+    }
     Expression::deleteAllExpressions();
 }
 
@@ -1893,6 +1905,10 @@ Type* Parser2::PointerType() {
     Type* res = new Type();
     res->pos = tok.toRowCol();
     res->kind = Type::Pointer;
+    if( la.d_type == Tok_VAR ) {
+        expect(Tok_VAR, true, "PointerType");
+        res->len = 1; // pointer to volatile
+    }
     typeStack.push_back(res);
 
     if( FIRST_NamedType(la.d_type) ) {
@@ -2175,6 +2191,29 @@ Declaration*Parser2::addHelper(Type* t)
             proc->outer = decl;
     emitType(t);
     return decl;
+}
+
+bool Parser2::viaVolatile(Expression* e)
+{
+    while( e )
+    {
+        switch( e->kind )
+        {
+        case Expression::Deref:
+            if( e->lhs && e->lhs->getType() && e->lhs->getType()->isVolatilePtr() )
+                return true;
+            e = e->lhs;
+            break;
+        case Expression::FieldSelect:
+        case Expression::Index:
+        case Expression::AutoConv:
+            e = e->lhs;
+            break;
+        default:
+            return false;
+        }
+    }
+    return false;
 }
 
 Type *Parser2::addHelperType(Type::Kind kind, int len, Type *base, const RowCol pos)
@@ -3465,7 +3504,8 @@ Expression* Parser2::factor(Type* hint, bool lvalue) {
 
         res = Expression::create(Expression::Addr, cur.toRowCol());
         res->lhs = tmp;
-        Type* ptr = addHelperType(Type::Pointer, 0, res->lhs->getType(), res->pos);
+        // addr of something accessed through a pointer to VAR is again a pointer to VAR
+        Type* ptr = addHelperType(Type::Pointer, viaVolatile(tmp) ? 1 : 0, res->lhs->getType(), res->pos);
         res->setType(ptr);
     } else
         invalid("factor");
@@ -3699,7 +3739,22 @@ void Parser2::CaseStatement() {
     }else
     {
         line(tok1).switch_();
-        if( !ev->evaluate(e, true) )
+        if( !ev->evaluate(e, false) )
+            errorEv();
+        if( !ev->isStackEmpty() )
+        {
+            Value& value = ev->topRef();
+            if( value.mode == Value::Const && value.type && value.type->kind == Type::StrLit )
+            {
+                const QByteArray str = value.val.toByteArray();
+                if( strlen(str.constData()) == 1 )
+                {
+                    value.val = QVariant::fromValue(quint8(str[0]));
+                    value.type = mdl->getType(Type::CHAR);
+                }
+            }
+        }
+        if( !ev->assureTopOnMilStack(false, e->pos) )
             errorEv();
         Type* t = ev->top().type;
         Expression::deleteAllExpressions();
@@ -4526,6 +4581,7 @@ Type* Parser2::FormalParameters() {
 
 Type* Parser2::ReturnType() {
     bool ptr = false;
+    bool volatile_ = false;
 	if( la.d_type == Tok_POINTER || la.d_type == Tok_Hat ) {
 		if( la.d_type == Tok_POINTER ) {
 			expect(Tok_POINTER, false, "ReturnType");
@@ -4536,11 +4592,15 @@ Type* Parser2::ReturnType() {
             ptr = true;
 		} else
 			invalid("ReturnType");
+        if( la.d_type == Tok_VAR ) {
+            expect(Tok_VAR, true, "ReturnType");
+            volatile_ = true;
+        }
 	}
     Type* t = NamedType();
     if( t && ptr )
     {
-        Type* res = addHelperType(Type::Pointer, 0, t, t->pos);
+        Type* res = addHelperType(Type::Pointer, volatile_ ? 1 : 0, t, t->pos);
         t = res;
     }else if( t )
     {
@@ -4663,6 +4723,11 @@ void Parser2::module(const Import & import) {
             }else
                 for( int i = 0; i < modata.metaParams.size(); i++ )
                 {
+                    if( import.metaActuals[i].type == 0 )
+                    {
+                        errors << Error(QString("actual meta parameter %1 has no valid type").arg(i+1), importer);
+                        continue;
+                    }
                     if( (import.metaActuals[i].isConst() && modata.metaParams[i]->kind != Declaration::ConstDecl) ||
                             (!import.metaActuals[i].isConst() && modata.metaParams[i]->kind == Declaration::ConstDecl) )
                     {
@@ -5211,4 +5276,3 @@ QByteArray Parser2::Attribute()
         error(t, "unknown attribute");
     return name;
 }
-

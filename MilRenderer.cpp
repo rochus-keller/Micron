@@ -160,7 +160,7 @@ void IlAsmRenderer::addType(const QByteArray& name, bool isPublic, const Quali& 
         out << toString(baseType) << endl;
         break;
     case EmiTypes::Pointer:
-        out << "pointer to " << toString(baseType) << endl;
+        out << "pointer to " << ( len ? "var " : "" ) << toString(baseType) << endl;
         break;
     case EmiTypes::Array:
         out << "array ";
@@ -286,6 +286,9 @@ static void renderComponents( QTextStream& out, const QVariant& data )
     case QVariant::LongLong:
     case QVariant::Int:
     case QVariant::Bool:
+    case QMetaType::Char:
+    case QMetaType::SChar:
+    case QMetaType::UChar:
         out << data.toLongLong();
         break;
     case QVariant::ULongLong:
@@ -573,8 +576,8 @@ void IlAsmRenderer::addConst(const Quali& typeRef, const QByteArray& name, const
             renderComponents(out,obj.data);
         }else
             renderComponents(out, val );
-        out << endl;
     }
+    out << endl;
 }
 
 
@@ -781,6 +784,10 @@ void IlAstRenderer::addConst(const Quali& typeRef, const QByteArray& name, const
     case QVariant::LongLong:
     case QVariant::UInt:
     case QVariant::ULongLong:
+    case QVariant::Bool:
+    case QMetaType::Char:
+    case QMetaType::SChar:
+    case QMetaType::UChar:
         co->c->kind = Constant::I;
         co->c->i = val.toLongLong();
         break;
@@ -1088,7 +1095,10 @@ void IlAstRenderer::addType(const QByteArray& name, bool isPublic, const Quali& 
         break;
     default:
         t->kind = typeKind == EmiTypes::Pointer ? Type::Pointer : Type::Array;
-        t->len = len;
+        if( typeKind == EmiTypes::Pointer )
+            t->volatile_ = len != 0;
+        else
+            t->len = len;
         t->setType(derefType(baseType));
         if( t->getType() == 0 && !baseType.second.isEmpty() )
             error(decl, QString("cannot resolve base type: %1").arg(format(baseType).constData()));

@@ -38,6 +38,8 @@ namespace Mic
         bool active() const { return d_active; }
         bool suspended() const;
         bool canPause() const { return d_active && (d_debug || d_target == RV32); }
+        bool canSendInput() const { return d_active && d_target == RV32; }
+        bool sendText(const QString& text);
         
     public slots:
         void stop();

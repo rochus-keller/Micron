@@ -143,8 +143,10 @@ bool Validator::validate(Declaration* module)
             t->pointerInit = checkIfPointerInit(t);
             break;
         case Declaration::ConstDecl:
-            if( sub->c )
+            if( sub->c && sub->getType() == 0 )
                 sub->setType(toType(sub->c));
+            else if( sub->c )
+                checkConstType(sub);
             break;
         case Declaration::Procedure:
             visitProcedure(sub);
@@ -1839,6 +1841,27 @@ static int is_representable_as_float(double d) {
     return (d == (double)(float)d);
 }
 
+void Validator::checkConstType(Declaration* d)
+{
+    Type* t = deref(d->getType());
+    if( t == 0 || d->c == 0 || t->kind == Type::Generic )
+        return;
+    switch( d->c->kind )
+    {
+    case Constant::I:
+        if( t->kind != Type::BOOL && t->kind != Type::CHAR )
+            error(d, "the explicit type of an integer constant must be bool or char");
+        break;
+    case Constant::D:
+    case Constant::S:
+    case Constant::P:
+        error(d, "a real, string or pointer constant cannot have an explicit type");
+        break;
+    default:
+        break;
+    }
+}
+
 Type*Validator::toType(Constant* c)
 {
     if( c == 0 )
@@ -1891,7 +1914,7 @@ bool Validator::equal(Type* lhs, Type* rhs)
             (lhs->kind == Type::INTPTR && rhs->kind == Type::Proc && !rhs->typebound) )
         return true; // happens for ldind_ip, stind_ip, which we cannot check more precisely
     if( lhs->kind == Type::Pointer && rhs->kind == Type::Pointer )
-        return equal(deref(lhs->getType()), deref(rhs->getType()));
+        return lhs->volatile_ == rhs->volatile_ && equal(deref(lhs->getType()), deref(rhs->getType()));
     if( lhs->kind == Type::Array && rhs->kind == Type::Array && lhs->len == rhs->len )
         return equal(deref(lhs->getType()), deref(rhs->getType()));
     if( (lhs->kind == Type::DBLINTPTR && rhs->kind == Type::Interface) ||
@@ -1963,9 +1986,11 @@ bool Validator::assigCompat(Type* lhs, Type* rhs)
     {
         Type* lhsT = deref(lhs->getType());
         Type* rhsT = deref(rhs->getType());
-        if( lhsT->kind == Type::Array && rhsT->kind == Type::Array && lhsT->len == 0 && equal(deref(lhsT->getType()), deref(rhsT->getType()) ) )
-            return true;
         if( lhsT->kind == Type::Any )
+            return true;
+        if( rhs->volatile_ && !lhs->volatile_ )
+            return false; // a pointer to volatile only goes to a pointer to volatile
+        if( lhsT->kind == Type::Array && rhsT->kind == Type::Array && lhsT->len == 0 && equal(deref(lhsT->getType()), deref(rhsT->getType()) ) )
             return true;
         return assigCompat(lhsT, rhsT );
     }

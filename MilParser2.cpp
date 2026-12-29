@@ -1081,7 +1081,10 @@ void Parser2::ConstDeclaration() {
     } else if( la.d_type == Tok_Colon ) {
         expect(Tok_Colon, false, "ConstDeclaration");
         d->setType(NamedType());
-        if(curMod->md == 0 || !curMod->md->metaParamNames.contains(d->name) )
+        if( la.d_type == Tok_Eq ) {
+            expect(Tok_Eq, false, "ConstDeclaration");
+            d->c = ConstExpression2();
+        } else if(curMod->md == 0 || !curMod->md->metaParamNames.contains(d->name) )
             error(d->pos, "generic constant name is not listed");
     } else
         invalid("ConstDeclaration");
@@ -1351,11 +1354,17 @@ Type* Parser2::PointerType() {
         expect(Tok_Hat, false, "PointerType");
     } else
         invalid("PointerType");
+    bool volatile_ = false;
+    if( la.d_type == Tok_VAR ) {
+        expect(Tok_VAR, false, "PointerType");
+        volatile_ = true;
+    }
     Type* base = NamedType(true);
     if( base == 0 )
         return 0;
     Type* res = new Type();
     res->kind = Type::Pointer;
+    res->volatile_ = volatile_;
     res->setType(base);
     return res;
 }
@@ -1810,17 +1819,8 @@ void Parser2::importer()
     }
     expect(Tok_ident, false, "importer");
     Declaration* d = addDecl(cur, Declaration::Importer);
-    Declaration* m = 0;
-    if( imp )
-    {
-        Import i;
-        i.moduleName = cur.d_val;
-        m = imp->loadModule(i);
-    }
-    if( m == 0 )
-        error(cur, QString("cannot find importer '%1'").arg(cur.d_val.constData()));
-    else
-        d->imported = m;
+    // the importer is informational only
+    d->imported = mdl->findModuleByName(cur.d_val);
 }
 
 void Parser2::DeclarationSequence() {

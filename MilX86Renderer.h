@@ -139,6 +139,7 @@ namespace X86
         DwarfEmitter* d_dwarf;
 
         quint32 d_localsSize;
+        qint32 d_portLatchOff;
         quint32 d_argsSize;
 
         QString d_error;

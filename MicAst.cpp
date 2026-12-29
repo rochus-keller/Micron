@@ -18,6 +18,9 @@
 #include "MicToken.h"
 #include <limits>
 #include <QtDebug>
+#include <QCryptographicHash>
+#include <QSet>
+#include <string.h>
 using namespace Mic;
 
 Declaration AstModel::globalScope;
@@ -1230,7 +1233,13 @@ int Expression::strLitLen() const
 {
     if( getType() == 0 || getType()->kind != Type::StrLit )
         return -1;
-    const QByteArray str = val.toByteArray();
+    QByteArray str = val.toByteArray();
+    if( kind == ConstDecl )
+    {
+        Declaration* d = val.value<Declaration*>();
+        Q_ASSERT(d);
+        str = d->data.toByteArray();
+    }
     return strlen(str.constData());
 }
 
@@ -1434,24 +1443,218 @@ void Node::setType(Type* t)
         type = t;
 }
 
+static QByteArray declPath(Declaration* d)
+{
+    QByteArray desig;
+    while( d && d->kind != Declaration::Module )
+    {
+        if( desig.isEmpty() )
+            desig = d->name;
+        else
+            desig = d->name + "$" + desig;
+        d = d->outer;
+    }
+    if( d == 0 )
+        return desig;
+    const ModuleData md = d->data.value<ModuleData>();
+    return ( md.fullName.isEmpty() ? d->name : md.fullName ) + "." + desig;
+}
+
+static QByteArray canonType(Type* t, QSet<Type*>& visited);
+
+static QByteArray canonParams(const QList<Declaration*>& params, QSet<Type*>& visited)
+{
+    QByteArray res;
+    for( int i = 0; i < params.size(); i++ )
+    {
+        if( i != 0 )
+            res += ",";
+        if( params[i]->visi == Node::ReadOnly )
+            res += "const ";
+        else if( params[i]->visi == Node::ReadWrite )
+            res += "var ";
+        res += canonType(params[i]->getType(), visited);
+    }
+    return res;
+}
+
+static QByteArray canonType(Type* t, QSet<Type*>& visited)
+{
+    if( t == 0 )
+        return "?";
+    if( t->kind < Type::MaxBasicType )
+        return t->getName();
+    if( t->decl && !t->anonymous )
+        return declPath(t->decl); // aliases share the Type*, so this is the ultimate name
+    if( visited.contains(t) )
+        return "@";
+    visited.insert(t);
+    QByteArray res;
+    switch( t->kind )
+    {
+    case Type::Pointer:
+        res = ( t->len ? "^var " : "^" ) + canonType(t->getType(), visited);
+        break;
+    case Type::Array:
+        res = "[" + ( t->len ? QByteArray::number(t->len) : QByteArray() ) + "]" + canonType(t->getType(), visited);
+        break;
+    case Type::Proc:
+        res = ( t->typebound ? "meth(" : "proc(" ) + canonParams(t->subs, visited) + "):" +
+                canonType(t->getType(), visited);
+        break;
+    case Type::Record:
+    case Type::Object:
+    case Type::Interface:
+        if( t->kind == Type::Object )
+            res = "object(" + ( t->getType() ? canonType(t->getType(), visited) : QByteArray() ) + ")";
+        else if( t->kind == Type::Interface )
+            res = "interface";
+        res += "{";
+        for( int i = 0; i < t->subs.size(); i++ )
+        {
+            Declaration* f = t->subs[i];
+            res += f->name + ":";
+            if( f->kind == Declaration::Procedure || f->kind == Declaration::ForwardDecl )
+                res += "proc(" + canonParams(f->getParams(), visited) + "):";
+            res += canonType(f->getType(), visited) + ";";
+        }
+        res += "}";
+        break;
+    case Type::ConstEnum:
+        res = "enum{";
+        for( int i = 0; i < t->subs.size(); i++ )
+            res += t->subs[i]->name + ";";
+        res += "}";
+        break;
+    default:
+        res = t->getName();
+        break;
+    }
+    visited.remove(t);
+    return res;
+}
+
+static QByteArray canonValue(const QVariant& v)
+{
+    switch( v.userType() )
+    {
+    case QVariant::Double:
+        {
+            const double d = v.toDouble();
+            quint64 bits = 0;
+            memcpy(&bits, &d, sizeof(bits));
+            return "0x" + QByteArray::number(bits, 16);
+        }
+    case QVariant::Bool:
+        return v.toBool() ? "1" : "0";
+    case QVariant::ByteArray:
+        return "#" + v.toByteArray().toHex();
+    case QVariant::String:
+        return "#" + v.toString().toUtf8().toHex();
+    case QVariant::ULongLong:
+        return QByteArray::number(v.toULongLong());
+    case QVariant::Int:
+    case QVariant::UInt:
+    case QVariant::LongLong:
+    case QMetaType::Char:
+    case QMetaType::SChar:
+    case QMetaType::UChar:
+        return QByteArray::number(v.toLongLong());
+    default:
+        if( v.canConvert<Declaration*>() )
+            return declPath(v.value<Declaration*>());
+        return v.toString().toUtf8();
+    }
+}
+
+QByteArray Import::canonicalOf(const MetaActualList& ma)
+{
+    QByteArray res;
+    QSet<Type*> visited;
+    for( int i = 0; i < ma.size(); i++ )
+    {
+        if( i != 0 )
+            res += ";";
+        const Value& v = ma[i];
+        switch( v.mode )
+        {
+        case Value::TypeDecl:
+            res += "T:" + canonType(v.type, visited);
+            break;
+        case Value::Const:
+            res += "C:" + canonType(v.type, visited) + ":" + canonValue(v.val);
+            break;
+        case Value::Procedure:
+            res += "P:" + canonValue(v.val);
+            break;
+        default:
+            res += QByteArray::number(v.mode) + ":" + canonType(v.type, visited) + ":" + canonValue(v.val);
+            break;
+        }
+    }
+    return res;
+}
+
+QByteArray Import::suffixOf(const MetaActualList& ma)
+{
+    if( ma.isEmpty() )
+        return QByteArray();
+    const QByteArray hash = QCryptographicHash::hash(canonicalOf(ma), QCryptographicHash::Sha1);
+    return "$$" + hash.toHex().left(12);
+}
+
+QByteArray Import::instanceOf(const QByteArray& milName)
+{
+    const int pos = milName.indexOf("$$");
+    if( pos < 0 )
+        return QByteArray();
+    return milName.mid(pos);
+}
+
+QByteArrayList Import::pathOf(const QByteArray& milName)
+{
+    const int pos = milName.indexOf("$$");
+    if( pos < 0 )
+        return milName.split('$');
+    return milName.left(pos).split('$');
+}
+
+Import Import::fromMilName(const QByteArray& milName)
+{
+    Import res;
+    res.path = pathOf(milName);
+    res.instance = instanceOf(milName);
+    return res;
+}
+
 bool Import::operator==(const Import &rhs) const
 {
     if( path != rhs.path )
         return false;
+    if( !instance.isEmpty() || !rhs.instance.isEmpty() )
+    {
+        // an instance imported by name matches the one instantiated from the actuals
+        const QByteArray a = instance.isEmpty() ? suffixOf(metaActuals) : instance;
+        const QByteArray b = rhs.instance.isEmpty() ? suffixOf(rhs.metaActuals) : rhs.instance;
+        return a == b;
+    }
     if( metaActuals.size() != rhs.metaActuals.size() )
         return false;
+    bool structural = false;
     for( int i = 0; i < metaActuals.size(); i++ )
     {
         if( metaActuals[i].mode != rhs.metaActuals[i].mode )
             return false;
         if( metaActuals[i].type != rhs.metaActuals[i].type )
-            return false;
+            structural = true;
         if( metaActuals[i].mode != Value::TypeDecl &&
                 metaActuals[i].val != rhs.metaActuals[i].val )
             return false;
-   }
+    }
+    if( structural )
+        // distinct Type* with the same ultimate name are the same instance
+        return canonicalOf(metaActuals) == canonicalOf(rhs.metaActuals);
     return true;
-
 }
 
 void Symbol::deleteAll(Symbol * first)

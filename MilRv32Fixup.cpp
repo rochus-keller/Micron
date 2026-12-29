@@ -84,7 +84,16 @@ void FixupTracker::recordDataRef(quint32 dataOffset, quint32 symbolIdx, qint32 a
     d_dataRelocs.append(reloc);
 }
 
-void FixupTracker::generateRelocations(ElfWriter& elf, quint32 relTextSection, quint32 relDataSection)
+void FixupTracker::recordRodataRef(quint32 dataOffset, quint32 symbolIdx, qint32 addend)
+{
+    DataReloc reloc;
+    reloc.dataOffset = dataOffset;
+    reloc.symbolIdx = symbolIdx;
+    reloc.addend = addend;
+    d_rodataRelocs.append(reloc);
+}
+
+void FixupTracker::generateRelocations(ElfWriter& elf, quint32 relTextSection, quint32 relDataSection, quint32 relRodataSection)
 {
     // Text relocations
     for (int i = 0; i < d_textRelocs.size(); i++) {
@@ -125,10 +134,15 @@ void FixupTracker::generateRelocations(ElfWriter& elf, quint32 relTextSection, q
         const DataReloc& r = d_dataRelocs[i];
         elf.addRelocation(relDataSection, r.dataOffset, r.symbolIdx, R_RISCV_32, r.addend);
     }
+    for (int i = 0; i < d_rodataRelocs.size(); i++) {
+        const DataReloc& r = d_rodataRelocs[i];
+        elf.addRelocation(relRodataSection, r.dataOffset, r.symbolIdx, R_RISCV_32, r.addend);
+    }
 }
 
 void FixupTracker::reset()
 {
     d_textRelocs.clear();
     d_dataRelocs.clear();
+    d_rodataRelocs.clear();
 }
